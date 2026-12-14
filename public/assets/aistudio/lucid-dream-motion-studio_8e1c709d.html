@@ -1,0 +1,622 @@
+<!doctype html>
+<html lang="bn">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lucid Dream · Motion Studio (Standalone)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&family=Noto+Sans+Bengali:wght@500;700;800&family=Outfit:wght@600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #080b12;
+      --surface: #111622;
+      --border: rgba(255, 255, 255, 0.1);
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #00f5d4;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: 'Hind Siliguri', 'Noto Sans Bengali', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 24px;
+      border-bottom: 1px solid var(--border);
+      background: #0b0f19;
+    }
+    .brand {
+      font-family: 'Outfit', sans-serif;
+      font-weight: 700;
+      font-size: 18px;
+      letter-spacing: -0.02em;
+    }
+    main {
+      flex: 1;
+      display: grid;
+      grid-template-columns: minmax(320px, 460px) 1fr;
+      gap: 24px;
+      padding: 20px 24px;
+      max-width: 1360px;
+      width: 100%;
+      margin: 0 auto;
+    }
+    @media (max-width: 920px) {
+      main { grid-template-columns: 1fr; padding: 14px; }
+    }
+    .stage-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+    }
+    canvas {
+      width: 100%;
+      max-width: 390px;
+      aspect-ratio: 9 / 16;
+      border-radius: 20px;
+      border: 1px solid var(--border);
+      background: #090b1a;
+      display: block;
+    }
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    button, select, input[type="file"] {
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: #182032;
+      color: var(--text);
+      padding: 9px 14px;
+      cursor: pointer;
+    }
+    button.primary {
+      background: var(--accent);
+      color: #061018;
+      border-color: transparent;
+    }
+    button.danger {
+      background: #ef4444;
+      color: #fff;
+      border-color: transparent;
+    }
+    button.active {
+      background: rgba(0, 245, 212, 0.16);
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+    input[type="range"] { width: 100%; accent-color: var(--accent); }
+    .mono { font-family: 'JetBrains Mono', monospace; font-variant-numeric: tabular-nums; }
+    .script-box {
+      padding: 14px;
+      border-radius: 12px;
+      background: #0c101b;
+      border: 1px solid var(--border);
+      line-height: 1.65;
+      font-size: 15px;
+    }
+    body.record-mode header,
+    body.record-mode .panel,
+    body.record-mode .stage-actions {
+      display: none !important;
+    }
+    body.record-mode main {
+      grid-template-columns: 1fr;
+      place-items: center;
+      padding: 12px;
+    }
+    body.record-mode canvas {
+      max-height: 92vh;
+      width: auto;
+      max-width: 96vw;
+    }
+    #exitRecordBtn {
+      display: none;
+      position: fixed;
+      top: 14px;
+      right: 14px;
+      z-index: 50;
+    }
+    body.record-mode #exitRecordBtn { display: inline-flex; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">Lucid Dream · Motion Studio</div>
+    <div class="row">
+      <button id="toggleRecordViewBtn">Hide Controls / Record Mode</button>
+      <button id="recordVideoBtn" class="danger">● Record</button>
+    </div>
+  </header>
+  <button id="exitRecordBtn">Exit Record Mode</button>
+  <main>
+    <section class="stage-wrap">
+      <canvas id="stage" width="1080" height="1920"></canvas>
+      <div class="row stage-actions" style="width:100%;max-width:390px;justify-content:space-between;">
+        <span id="timeReadout" class="mono">00:00.0 / 01:07.0</span>
+        <span id="sceneReadout" style="color:var(--muted);font-size:13px;">Scene 1 · স্বপ্নের রাজা</span>
+      </div>
+    </section>
+    <section class="panel">
+      <div class="row">
+        <button id="playBtn" class="primary">Play</button>
+        <button id="resetBtn">Reset</button>
+        <button id="muteBtn">Audio: On</button>
+        <select id="speedSelect" aria-label="Playback speed">
+          <option value="0.5">0.5x</option>
+          <option value="1" selected>1x</option>
+          <option value="1.25">1.25x</option>
+          <option value="1.5">1.5x</option>
+        </select>
+        <select id="bgSelect" aria-label="Background theme">
+          <option value="scene" selected>Scene Theme</option>
+          <option value="black">Pure Black</option>
+          <option value="green">Chroma Green</option>
+        </select>
+      </div>
+      <div>
+        <input id="scrubber" type="range" min="0" max="67" step="0.05" value="0" aria-label="Timeline scrubber" />
+      </div>
+      <div class="row" id="sceneButtons"></div>
+      <div class="row">
+        <button id="ttsBtn">Bengali TTS Preview</button>
+        <label style="display:inline-flex;align-items:center;gap:8px;">
+          <span style="font-size:13px;color:var(--muted);">Load Voiceover:</span>
+          <input id="audioFileInput" type="file" accept="audio/*" />
+        </label>
+      </div>
+      <div class="script-box">
+        <div id="scriptTitle" style="font-weight:700;margin-bottom:6px;color:var(--accent);"></div>
+        <div id="scriptBody"></div>
+      </div>
+      <div id="recordingDownloadWrap" style="display:none;" class="row">
+        <a id="recordingDownloadLink" download="lucid-dream-reel.webm" style="color:var(--accent);font-weight:700;">Download Recorded Video</a>
+      </div>
+    </section>
+  </main>
+  <audio id="voAudio" preload="auto"></audio>
+  <script>
+    const SCENES = [
+  {
+    "id": 1,
+    "code": "S1",
+    "titleBn": "স্বপ্নের রাজা",
+    "titleEn": "Dream Awareness & Control",
+    "voiceoverBn": "আপনার কি কখনো স্বপ্নের মধ্যে এমন হয়েছে যে—স্বপ্ন দেখার মাঝেই বুঝতে পারতেছেন আপনি স্বপ্ন দেখতেছেন? অর্থাৎ আপনি নিজের স্বপ্নের রাজা, স্বপ্নকে নিজেই কন্ট্রোল করতেছেন!",
+    "captionChunks": [
+      "আপনার কি কখনো স্বপ্নের মধ্যে এমন হয়েছে যে—",
+      "স্বপ্ন দেখার মাঝেই বুঝতে পারতেছেন আপনি স্বপ্ন দেখতেছেন?",
+      "অর্থাৎ আপনি নিজের স্বপ্নের রাজা,",
+      "স্বপ্নকে নিজেই কন্ট্রোল করতেছেন!"
+    ],
+    "visualSummary": "Floating dream island & portal above clouds, glowing crown/joystick, clock hands & waking figure",
+    "motionNotes": "Elastic bounce-in crown, sine-wave levitation, rotating portal god-rays & rising sparks",
+    "palette": {
+      "bg": "#090B1A",
+      "primary": "#00F5D4",
+      "secondary": "#7B2CBF",
+      "accent": "#FF2A85",
+      "text": "#F8FAFC"
+    },
+    "start": 0,
+    "end": 9
+  },
+  {
+    "id": 2,
+    "code": "S2",
+    "titleBn": "ব্রেইনের রিকভারি",
+    "titleEn": "Brain Recovery & Sleep Architecture",
+    "voiceoverBn": "ঘুম হলো শরীর আর ব্রেইনের সক্রিয় রিকভারি প্রসেস। ঘুমের মূলত দুটি ধাপ: Non-REM স্লিপ আর REM স্লিপ।",
+    "captionChunks": [
+      "ঘুম হলো শরীর আর ব্রেইনের সক্রিয় রিকভারি প্রসেস।",
+      "ঘুমের মূলত দুটি ধাপ:",
+      "Non-REM স্লিপ আর REM স্লিপ।"
+    ],
+    "visualSummary": "Glowing neural brain silhouette, traveling synaptic pulses, 2x2 memory cards & Non-REM / REM split bar",
+    "motionNotes": "Traveling synapse spark packets, snap-to-grid memory cards, split-timeline sweep",
+    "palette": {
+      "bg": "#0B1021",
+      "primary": "#10B981",
+      "secondary": "#38BDF8",
+      "accent": "#FBBF24",
+      "text": "#F1F5F9"
+    },
+    "start": 9,
+    "end": 17
+  },
+  {
+    "id": 3,
+    "code": "S3",
+    "titleBn": "Non-REM স্লিপ",
+    "titleEn": "Deep Physical Restoration",
+    "voiceoverBn": "ঘুমের শুরুর দিকের শান্ত ও গভীর ধাপই হলো Non-REM স্লিপ। এই সময় শরীর রিকভার করে, আর স্বপ্ন এলেও তা কম নাটকীয় হয়।",
+    "captionChunks": [
+      "ঘুমের শুরুর দিকের শান্ত ও গভীর ধাপই হলো Non-REM স্লিপ।",
+      "এই সময় শরীর পুরোপুরি রিকভার করে,",
+      "আর স্বপ্ন এলেও তা কম নাটকীয় হয়।"
+    ],
+    "visualSummary": "Calm slow ECG heartbeat wave, concentric breathing rings, cellular repair sparkles & soft dream clouds",
+    "motionNotes": "Slow tranquil breathing expansion, steady ECG sweep, rising repair diamonds",
+    "palette": {
+      "bg": "#071324",
+      "primary": "#2563EB",
+      "secondary": "#2DD4BF",
+      "accent": "#C4B5FD",
+      "text": "#E2E8F0"
+    },
+    "start": 17,
+    "end": 29
+  },
+  {
+    "id": 4,
+    "code": "S4",
+    "titleBn": "REM স্লিপ",
+    "titleEn": "Rapid Eye Movement & Vivid Dreams",
+    "voiceoverBn": "এরপর আসে REM স্লিপ বা Rapid Eye Movement। শরীর বিশ্রামে থাকলেও সবচেয়ে জীবন্ত ও গল্পের মতো স্বপ্নগুলো ব্রেইন এই ধাপেই তৈরি করে।",
+    "captionChunks": [
+      "এরপর আসে REM স্লিপ বা Rapid Eye Movement।",
+      "শরীর বিশ্রামে থাকলেও সবচেয়ে জীবন্ত",
+      "ও গল্পের মতো স্বপ্নগুলো ব্রেইন এই ধাপেই তৈরি করে।"
+    ],
+    "visualSummary": "Stylized expressive eye with rapid darting pupil saccades, resting figure & vivid movie-reel frames",
+    "motionNotes": "High-frequency realistic eye saccade darts, gliding film-reel story frames",
+    "palette": {
+      "bg": "#140926",
+      "primary": "#FF5400",
+      "secondary": "#9D4EDD",
+      "accent": "#FFD166",
+      "text": "#FAF5FF"
+    },
+    "start": 29,
+    "end": 40
+  },
+  {
+    "id": 5,
+    "code": "S5",
+    "titleBn": "লুসিড ড্রিম কী?",
+    "titleEn": "Conscious Awareness Inside Dream",
+    "voiceoverBn": "লুসিড ড্রিম হলো এমন এক অবস্থা যেখানে আপনি REM স্লিপে থাকেন, কিন্তু ব্রেইনের সচেতন লজিক অংশ সক্রিয় হয়ে ওঠে। ঘুমের প্যাটার্ন, স্ট্রেস বা অভ্যাসের কারণে মাঝেমধ্যে এটা হওয়া একদম স্বাভাবিক।",
+    "captionChunks": [
+      "লুসিড ড্রিম হলো এমন এক অবস্থা যেখানে আপনি REM স্লিপে থাকেন,",
+      "কিন্তু ব্রেইনের সচেতন লজিক অংশ সক্রিয় হয়ে ওঠে।",
+      "ঘুমের প্যাটার্ন, স্ট্রেস বা অভ্যাসের কারণে",
+      "মাঝেমধ্যে এটা হওয়া একদম স্বাভাবিক।"
+    ],
+    "visualSummary": "Split half-asleep/half-awake brain meter (\"Logic & Self-Awareness ON\") & Sleep Pattern / Stress / Habit badges",
+    "motionNotes": "Animated prefrontal logic ring & arc gauge fill, staggered factor cards reveal",
+    "palette": {
+      "bg": "#090D16",
+      "primary": "#A3E635",
+      "secondary": "#22D3EE",
+      "accent": "#F472B6",
+      "text": "#F8FAFC"
+    },
+    "start": 40,
+    "end": 51
+  },
+  {
+    "id": 6,
+    "code": "S6",
+    "titleBn": "নিয়ন্ত্রণ ও স্বাভাবিকতা",
+    "titleEn": "Balanced Control & Complete Normalcy",
+    "voiceoverBn": "লুসিড ড্রিম দেখলে স্বপ্নের জগতকে কিছুটা হলেও নিয়ন্ত্রণ করা যায়, আর না দেখলেও চিন্তার কিছু নেই—দুইটাই একদম স্বাভাবিক।",
+    "captionChunks": [
+      "লুসিড ড্রিম দেখলে স্বপ্নের জগতকে কিছুটা হলেও নিয়ন্ত্রণ করা যায়,",
+      "আর না দেখলেও চিন্তার কিছু নেই—",
+      "দুইটাই একদম স্বাভাবিক — ১০০% Normal।"
+    ],
+    "visualSummary": "Balanced twin orbs: interactive control sliders/stars vs calm checkmark badge (\"দুইটাই স্বাভাবিক — ১০০% Normal\")",
+    "motionNotes": "Counter-balanced floating orbs, slider micro-oscillation, crisp checkmark spring pop",
+    "palette": {
+      "bg": "#0B0F1E",
+      "primary": "#06B6D4",
+      "secondary": "#FACC15",
+      "accent": "#A78BFA",
+      "text": "#F8FAFC"
+    },
+    "start": 51,
+    "end": 59
+  },
+  {
+    "id": 7,
+    "code": "S7",
+    "titleBn": "কমেন্ট ও ফলো",
+    "titleEn": "Engagement & Editing Tips CTA",
+    "voiceoverBn": "আপনার কি কখনো এমন হয়েছে? কমেন্টে জানান, আর এমন আরও কনসেপ্ট ও এডিটিং টিপসের জন্য ফলো করুন!",
+    "captionChunks": [
+      "আপনার কি কখনো এমন হয়েছে?",
+      "কমেন্টে জানান,",
+      "আর এমন আরও কনসেপ্ট ও এডিটিং টিপসের জন্য ফলো করুন!"
+    ],
+    "visualSummary": "Bold Bengali question, pulsing comment bubble, follow badge & motion-editing timeline playhead cursor",
+    "motionNotes": "Kinetic typography punch-in, pulsing comment bubble, timeline cursor tap & celebratory sparks",
+    "palette": {
+      "bg": "#070812",
+      "primary": "#FFE600",
+      "secondary": "#FF2E93",
+      "accent": "#00F0FF",
+      "text": "#FFFFFF"
+    },
+    "start": 59,
+    "end": 67
+  }
+];
+    const W = 1080, H = 1920;
+    const canvas = document.getElementById('stage');
+    const ctx = canvas.getContext('2d');
+    const voAudio = document.getElementById('voAudio');
+
+    let currentTime = 0;
+    let isPlaying = false;
+    let speed = 1;
+    let bgMode = 'scene';
+    let isMuted = false;
+    let lastTs = 0;
+    let recorder = null;
+    let recordedChunks = [];
+
+    function totalDuration() {
+      return SCENES[SCENES.length - 1].end;
+    }
+
+    function clamp(v, min, max) { return Math.min(max, Math.max(min, v)); }
+    function easeOutCubic(t) { const x = clamp(t, 0, 1); return 1 - Math.pow(1 - x, 3); }
+    function easeOutBack(t) { const x = clamp(t, 0, 1); const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); }
+    function formatClock(sec) {
+      const m = Math.floor(sec / 60), s = Math.floor(sec % 60), d = Math.floor((sec - Math.floor(sec)) * 10);
+      return String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0') + '.' + d;
+    }
+
+    function getSceneState(t) {
+      let idx = 0;
+      for (let i = 0; i < SCENES.length; i++) if (t >= SCENES[i].start - 0.0001) idx = i;
+      const s = SCENES[idx];
+      const dur = Math.max(0.25, s.end - s.start);
+      const localTime = Math.max(0, t - s.start);
+      return { scene: s, index: idx, localTime, progress: clamp(localTime / dur, 0, 1) };
+    }
+
+    function roundRect(x, y, w, h, r) {
+      const rad = Math.min(r, w / 2, h / 2);
+      ctx.beginPath();
+      ctx.moveTo(x + rad, y);
+      ctx.lineTo(x + w - rad, y);
+      ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+      ctx.lineTo(x + w, y + h - rad);
+      ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+      ctx.lineTo(x + rad, y + h);
+      ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+      ctx.lineTo(x, y + rad);
+      ctx.quadraticCurveTo(x, y, x + rad, y);
+      ctx.closePath();
+    }
+
+    function drawFrame() {
+      const { scene, index, localTime, progress } = getSceneState(currentTime);
+      const { bg, primary, secondary, accent, text } = scene.palette;
+      ctx.clearRect(0, 0, W, H);
+
+      if (bgMode === 'black') { ctx.fillStyle = '#000000'; ctx.fillRect(0, 0, W, H); }
+      else if (bgMode === 'green') { ctx.fillStyle = '#00FF00'; ctx.fillRect(0, 0, W, H); }
+      else {
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, W, H);
+        const g = ctx.createRadialGradient(W/2, H*0.38, 60, W/2, H*0.42, 860);
+        g.addColorStop(0, secondary + '33');
+        g.addColorStop(0.55, primary + '14');
+        g.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, W, H);
+      }
+
+      // Segmented progress
+      const barW = W - 192, gap = 10, segW = (barW - gap * (SCENES.length - 1)) / SCENES.length;
+      for (let i = 0; i < SCENES.length; i++) {
+        const sx = 96 + i * (segW + gap);
+        ctx.fillStyle = bgMode === 'green' ? 'rgba(0,0,0,0.35)' : 'rgba(255,255,255,0.16)';
+        roundRect(sx, 102, segW, 8, 4); ctx.fill();
+        const fill = i < index ? 1 : (i === index ? progress : 0);
+        if (fill > 0) { ctx.fillStyle = primary; roundRect(sx, 102, segW * fill, 8, 4); ctx.fill(); }
+      }
+
+      // Header
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = primary;
+      ctx.font = '700 24px "JetBrains Mono", monospace';
+      ctx.fillText('SCENE 0' + scene.id + ' / 0' + SCENES.length + ' · ' + scene.titleEn.toUpperCase(), W/2, 182);
+      ctx.fillStyle = text;
+      ctx.font = '800 72px "Hind Siliguri", "Noto Sans Bengali", sans-serif';
+      ctx.fillText(scene.titleBn, W/2, 250);
+
+      // Center dynamic procedural visual per scene
+      ctx.save();
+      ctx.translate(W/2, 760);
+      const pulse = 1 + Math.sin(localTime * 2.4) * 0.04;
+      ctx.scale(pulse, pulse);
+      const ring = ctx.createRadialGradient(0, 0, 20, 0, 0, 260);
+      ring.addColorStop(0, primary + '44');
+      ring.addColorStop(0.6, secondary + '22');
+      ring.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = ring;
+      ctx.beginPath(); ctx.arc(0, 0, 260, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = primary; ctx.lineWidth = 5;
+      ctx.beginPath(); ctx.arc(0, 0, 170, localTime, localTime + Math.PI * 1.45); ctx.stroke();
+      ctx.strokeStyle = accent; ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.arc(0, 0, 125, -localTime * 1.3, -localTime * 1.3 + Math.PI * 1.3); ctx.stroke();
+      ctx.fillStyle = text;
+      ctx.font = '700 40px "Hind Siliguri", "Noto Sans Bengali", sans-serif';
+      ctx.fillText(scene.titleBn, 0, 0);
+      ctx.restore();
+
+      // Caption window
+      const chunks = scene.captionChunks || [scene.voiceoverBn];
+      const ci = Math.min(chunks.length - 1, Math.floor(clamp(progress, 0, 0.999) * chunks.length));
+      const capText = chunks[ci];
+      ctx.font = '700 40px "Hind Siliguri", "Noto Sans Bengali", sans-serif';
+      const words = capText.split(/\s+/), lines = [];
+      let line = '';
+      for (const w of words) {
+        const test = line ? line + ' ' + w : w;
+        if (ctx.measureText(test).width > W - 240 && line) { lines.push(line); line = w; }
+        else line = test;
+      }
+      if (line) lines.push(line);
+      const lh = 54, boxH = Math.max(122, lines.length * lh + 50), boxY = 1480 - boxH / 2;
+      roundRect(84, boxY, W - 168, boxH, 28);
+      ctx.fillStyle = 'rgba(9, 12, 24, 0.88)';
+      ctx.fill();
+      ctx.strokeStyle = accent; ctx.lineWidth = 2.5; ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      const sy = boxY + boxH / 2 - ((lines.length - 1) * lh) / 2;
+      lines.forEach((ln, idx) => ctx.fillText(ln, W/2, sy + idx * lh));
+
+      // Update UI readout
+      document.getElementById('timeReadout').textContent = formatClock(currentTime) + ' / ' + formatClock(totalDuration());
+      document.getElementById('sceneReadout').textContent = 'Scene ' + scene.id + ' · ' + scene.titleBn;
+      document.getElementById('scriptTitle').textContent = 'Scene ' + scene.id + ': ' + scene.titleBn;
+      document.getElementById('scriptBody').textContent = scene.voiceoverBn;
+      document.getElementById('scrubber').value = String(currentTime);
+      document.querySelectorAll('#sceneButtons button').forEach((btn, idx) => {
+        btn.classList.toggle('active', idx === index);
+      });
+    }
+
+    function tick(ts) {
+      if (!lastTs) lastTs = ts;
+      const dt = (ts - lastTs) / 1000;
+      lastTs = ts;
+      if (isPlaying) {
+        if (voAudio.src && !voAudio.paused) {
+          currentTime = voAudio.currentTime;
+        } else {
+          currentTime += dt * speed;
+        }
+        if (currentTime >= totalDuration()) {
+          currentTime = totalDuration();
+          isPlaying = false;
+          voAudio.pause();
+          document.getElementById('playBtn').textContent = 'Play';
+        }
+      }
+      drawFrame();
+      requestAnimationFrame(tick);
+    }
+
+    // Build scene jump buttons
+    const btnWrap = document.getElementById('sceneButtons');
+    SCENES.forEach((s) => {
+      const b = document.createElement('button');
+      b.textContent = s.code + ' · ' + formatClock(s.start).slice(0, 5);
+      b.onclick = () => {
+        currentTime = s.start;
+        if (voAudio.src) voAudio.currentTime = s.start;
+        drawFrame();
+      };
+      btnWrap.appendChild(b);
+    });
+
+    document.getElementById('scrubber').max = String(totalDuration());
+    document.getElementById('scrubber').oninput = (e) => {
+      currentTime = parseFloat(e.target.value);
+      if (voAudio.src) voAudio.currentTime = currentTime;
+      drawFrame();
+    };
+    document.getElementById('playBtn').onclick = () => {
+      isPlaying = !isPlaying;
+      document.getElementById('playBtn').textContent = isPlaying ? 'Pause' : 'Play';
+      if (isPlaying) {
+        if (currentTime >= totalDuration()) currentTime = 0;
+        if (voAudio.src) {
+          voAudio.currentTime = currentTime;
+          voAudio.playbackRate = speed;
+          voAudio.muted = isMuted;
+          voAudio.play().catch(() => {});
+        }
+      } else if (voAudio.src) {
+        voAudio.pause();
+      }
+    };
+    document.getElementById('resetBtn').onclick = () => {
+      isPlaying = false;
+      currentTime = 0;
+      voAudio.pause();
+      voAudio.currentTime = 0;
+      document.getElementById('playBtn').textContent = 'Play';
+      drawFrame();
+    };
+    document.getElementById('muteBtn').onclick = () => {
+      isMuted = !isMuted;
+      voAudio.muted = isMuted;
+      document.getElementById('muteBtn').textContent = isMuted ? 'Audio: Muted' : 'Audio: On';
+    };
+    document.getElementById('speedSelect').onchange = (e) => {
+      speed = parseFloat(e.target.value);
+      voAudio.playbackRate = speed;
+    };
+    document.getElementById('bgSelect').onchange = (e) => {
+      bgMode = e.target.value;
+      drawFrame();
+    };
+    document.getElementById('audioFileInput').onchange = (e) => {
+      const f = e.target.files[0];
+      if (f) {
+        voAudio.src = URL.createObjectURL(f);
+        voAudio.load();
+      }
+    };
+    document.getElementById('ttsBtn').onclick = () => {
+      if (!('speechSynthesis' in window)) return;
+      window.speechSynthesis.cancel();
+      const { scene } = getSceneState(currentTime);
+      const u = new SpeechSynthesisUtterance(scene.voiceoverBn);
+      u.lang = 'bn-BD';
+      u.rate = speed;
+      window.speechSynthesis.speak(u);
+    };
+    document.getElementById('toggleRecordViewBtn').onclick = () => document.body.classList.add('record-mode');
+    document.getElementById('exitRecordBtn').onclick = () => document.body.classList.remove('record-mode');
+    document.getElementById('recordVideoBtn').onclick = () => {
+      const btn = document.getElementById('recordVideoBtn');
+      if (recorder && recorder.state !== 'inactive') {
+        recorder.stop();
+        btn.textContent = '● Record';
+        return;
+      }
+      recordedChunks = [];
+      const stream = canvas.captureStream(60);
+      recorder = new MediaRecorder(stream, { mimeType: 'video/webm' });
+      recorder.ondataavailable = (ev) => { if (ev.data.size > 0) recordedChunks.push(ev.data); };
+      recorder.onstop = () => {
+        const blob = new Blob(recordedChunks, { type: 'video/webm' });
+        const link = document.getElementById('recordingDownloadLink');
+        link.href = URL.createObjectURL(blob);
+        document.getElementById('recordingDownloadWrap').style.display = 'flex';
+      };
+      recorder.start(200);
+      btn.textContent = '■ Stop';
+    };
+
+    requestAnimationFrame(tick);
+  </script>
+</body>
+</html>

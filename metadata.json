@@ -1,0 +1,6 @@
+{
+  "name": "ReelForge Studio",
+  "description": "Reusable 9:16 multi-video motion graphics and audio production workspace with learned SFX mapping, interactive timeline placement, 720p 60fps export, and Google Drive auto-save.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
