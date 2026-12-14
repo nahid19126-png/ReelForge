@@ -55,6 +55,28 @@ export interface ScenePalette {
   text?: string;
 }
 
+export interface SceneMediaAttachment {
+  blobKey?: string;
+  filename?: string;
+  fitMode?: 'fullscreen' | 'pip' | 'split';
+  scale?: number; // 0.5 to 2.0
+  xOffset?: number; // -500 to 500
+  yOffset?: number; // -500 to 500
+  opacity?: number; // 0.1 to 1.0
+  animationStyle?: 'bounce' | 'slide' | 'fade' | 'zoom';
+}
+
+export interface SceneOverrideSettings {
+  customTitle?: string;
+  customScriptText?: string;
+  kineticCaptionsEnabled?: boolean;
+  captionPosition?: 'top' | 'center' | 'bottom';
+  captionFontSize?: number;
+  motionSpeed?: number; // 0.5 to 2.0
+  colorTint?: string; // hex
+  media?: SceneMediaAttachment;
+}
+
 export interface SceneBlock {
   id: string;
   index: number;
@@ -75,12 +97,20 @@ export interface SceneBlock {
     | 'lucid-s4'
     | 'lucid-s5'
     | 'lucid-s6'
-    | 'lucid-s7';
+    | 'lucid-s7'
+    | 'pinterest-s1'
+    | 'pinterest-s2'
+    | 'pinterest-s3'
+    | 'pinterest-s4'
+    | 'pinterest-s5'
+    | 'pinterest-s6'
+    | 'pinterest-s7';
   stylePreset: VisualStylePreset;
   customPalette?: ScenePalette;
   visualMotif?: string;
   captionChunks?: string[];
   beats: SceneBeat[];
+  overrides?: SceneOverrideSettings;
 }
 
 export interface SfxCue {
@@ -104,8 +134,6 @@ export interface RecordedOutput {
   height: number;
   fps: number;
   sizeBytes: number;
-  driveFileId?: string;
-  driveSyncedAt?: string;
 }
 
 export interface VideoProject {
@@ -134,27 +162,6 @@ export interface AudioMixState {
   voiceVolume: number;
   sfxMuted: boolean;
   sfxVolume: number;
-}
-
-export interface DriveSyncConfig {
-  folderName: string;
-  folderId: string;
-  clientIdOptional: string;
-  autoSaveProjectJson: boolean;
-  autoSaveRecordedVideo: boolean;
-  lastSyncedAt: string | null;
-  lastSyncStatus: 'idle' | 'syncing' | 'synced' | 'error';
-  lastSyncError: string | null;
-}
-
-export interface AntigravityConfig {
-  enabled: boolean;
-  endpointUrl: string;
-  workspaceId: string;
-  apiToken: string;
-  status: 'disconnected' | 'connected' | 'error';
-  lastCheckedAt: string | null;
-  lastMessage: string | null;
 }
 
 export type WorkspaceTab = 'home' | 'projects' | 'tools' | 'content' | 'profile';

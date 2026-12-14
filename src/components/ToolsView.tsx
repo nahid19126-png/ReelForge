@@ -1,8 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   ChevronLeft,
-  Cloud,
-  CloudUpload,
   Download,
   FileAudio,
   FileCode2,
@@ -10,6 +8,7 @@ import {
   Film,
   Folder,
   FolderPlus,
+  HardDrive,
   HardDriveUpload,
   Music2,
   Play,
@@ -27,18 +26,12 @@ import {
 } from '../data/learnedReference';
 import type {
   CustomFolder,
-  DriveSyncConfig,
   FolderColorTone,
   ReferenceVideoAsset,
   SfxCatalogItem,
   VideoProject,
 } from '../types/studio';
 import { validateCustomFolderNameEn } from '../utils/banglaFormat';
-import {
-  downloadDriveFileBlob,
-  listDriveAudioFiles,
-  type DriveAudioFileItem,
-} from '../utils/googleDriveSync';
 import { AddFolderDashedCard, FolderTileCard } from './FolderTileCard';
 
 type OpenFolderId = null | 'assets' | 'sfx' | 'videos' | string;
@@ -48,23 +41,16 @@ interface ToolsViewProps {
   catalog: SfxCatalogItem[];
   readySfxCount: number;
   customFolders: CustomFolder[];
-  driveToken: string | null;
-  driveConfig: DriveSyncConfig;
   onCreateFolder: (name: string, colorTone: FolderColorTone) => void;
   onDeleteCustomFolder: (folderId: string) => void;
   onToggleSfxInCustomFolder: (folderId: string, sfxKey: string) => void;
   onPreviewSfx: (sfxKey: string, volume?: number) => void;
   onUploadLocalSfx: (files: FileList) => Promise<void>;
-  onImportDriveSfxBlob: (filename: string, blob: Blob) => Promise<void>;
   onOpenReferenceHtml: () => void;
   onOpenReferenceCatalog: () => void;
   onOpenReferenceVideo: (video: ReferenceVideoAsset) => void;
-  onOpenDriveSettings: () => void;
-  onGoogleSignIn: () => Promise<void>;
-  onSyncNowToDrive: () => void;
   onExportBackupJson: () => void;
   onImportBackupJson: (file: File) => void;
-  onNotify: (msg: string) => void;
 }
 
 const COLOR_OPTIONS: Array<{ id: FolderColorTone; label: string; swatch: string }> = [
@@ -80,23 +66,16 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
   catalog,
   readySfxCount,
   customFolders,
-  driveToken,
-  driveConfig,
   onCreateFolder,
   onDeleteCustomFolder,
   onToggleSfxInCustomFolder,
   onPreviewSfx,
   onUploadLocalSfx,
-  onImportDriveSfxBlob,
   onOpenReferenceHtml,
   onOpenReferenceCatalog,
   onOpenReferenceVideo,
-  onOpenDriveSettings,
-  onGoogleSignIn,
-  onSyncNowToDrive,
   onExportBackupJson,
   onImportBackupJson,
-  onNotify,
 }) => {
   const [openFolder, setOpenFolder] = useState<OpenFolderId>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -108,12 +87,8 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
   const [newFolderTone, setNewFolderTone] = useState<FolderColorTone>('amber');
   const [folderError, setFolderError] = useState<string | null>(null);
 
-  // Add SFX modal state (Cloud Drive sync + Local upload fallback)
+  // Add SFX modal state (Local device upload)
   const [addSfxModalOpen, setAddSfxModalOpen] = useState(false);
-  const [loadingDriveSfx, setLoadingDriveSfx] = useState(false);
-  const [importingDriveFileId, setImportingDriveFileId] = useState<string | null>(null);
-  const [driveAudioFiles, setDriveAudioFiles] = useState<DriveAudioFileItem[]>([]);
-  const [driveAudioError, setDriveAudioError] = useState<string | null>(null);
 
   const localSfxInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -177,49 +152,8 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
     setCreateModalOpen(false);
   };
 
-  const handleFetchDriveAudio = async () => {
-    if (!driveToken) return;
-    setLoadingDriveSfx(true);
-    setDriveAudioError(null);
-    try {
-      const files = await listDriveAudioFiles(driveToken);
-      setDriveAudioFiles(files);
-      if (files.length === 0) {
-        setDriveAudioError(
-          'No audio (.mp3/.wav) files found in your Drive app folder. You can upload local files below.'
-        );
-      }
-    } catch (err) {
-      setDriveAudioError(
-        err instanceof Error ? err.message : 'Could not list SFX files from Google Drive.'
-      );
-    } finally {
-      setLoadingDriveSfx(false);
-    }
-  };
-
   const handleOpenAddSfxModal = () => {
     setAddSfxModalOpen(true);
-    setDriveAudioError(null);
-    if (driveToken) {
-      void handleFetchDriveAudio();
-    }
-  };
-
-  const handleImportSingleDriveSfx = async (item: DriveAudioFileItem) => {
-    if (!driveToken) return;
-    setImportingDriveFileId(item.id);
-    try {
-      const blob = await downloadDriveFileBlob(driveToken, item.id, item.name);
-      await onImportDriveSfxBlob(item.name, blob);
-      onNotify(`Imported "${item.name}" SFX from Cloud Drive.`);
-    } catch (err) {
-      setDriveAudioError(
-        err instanceof Error ? err.message : `Could not download "${item.name}".`
-      );
-    } finally {
-      setImportingDriveFileId(null);
-    }
   };
 
   const currentFolderTitle =
@@ -291,18 +225,12 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
           </div>
         </div>
 
-        {/* Cloud Drive Status Strip */}
+        {/* Local Library Quick Bar */}
         <div className="rounded-2xl bg-white border border-slate-200/80 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
           <div className="flex items-center gap-2.5 text-slate-700">
-            <Cloud
-              className={`w-4 h-4 shrink-0 ${
-                driveToken ? 'text-emerald-600' : 'text-sky-600'
-              }`}
-            />
+            <HardDrive className="w-4 h-4 shrink-0 text-emerald-600" />
             <span>
-              {driveToken
-                ? `Cloud Drive Sync Active · Folder: ${driveConfig.folderName}`
-                : 'Cloud Drive disconnected — connect Drive or upload local SFX files anytime'}
+              Browser IndexedDB Library Active · {readySfxCount} / {catalog.length} SFX loaded locally
             </span>
           </div>
 
@@ -315,13 +243,6 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
             >
               <Plus className="w-3.5 h-3.5" />
               Add SFX
-            </button>
-            <button
-              type="button"
-              onClick={onOpenDriveSettings}
-              className="rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-700 cursor-pointer whitespace-nowrap"
-            >
-              {driveToken ? 'Drive Settings' : 'Connect Drive'}
             </button>
           </div>
         </div>
@@ -406,7 +327,7 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
               ))}
             </div>
 
-            {/* Cloud Backup & Sync Panel */}
+            {/* Local Backup & Storage Panel */}
             <section
               data-testid="tools-backup-sync-card"
               className="rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4"
@@ -414,22 +335,14 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
               <div className="space-y-1">
                 <div className="flex items-center gap-2">
                   <h2 className="font-display font-bold text-base text-slate-900">
-                    Cloud Backup &amp; Sync
+                    Local Backup &amp; Storage
                   </h2>
-                  <span
-                    className={`text-xs font-semibold ${
-                      driveToken ? 'text-emerald-700' : 'text-slate-500'
-                    }`}
-                  >
-                    {driveConfig.lastSyncStatus === 'syncing'
-                      ? 'Syncing…'
-                      : driveToken
-                      ? 'Connected'
-                      : 'Local Auto-Save Active'}
+                  <span className="text-xs font-semibold text-emerald-700">
+                    Local Auto-Save Active
                   </span>
                 </div>
                 <p className="text-xs text-slate-600 leading-relaxed">
-                  All projects, custom folders, SFX cues, and profile settings persist automatically in localStorage &amp; IndexedDB. Export or import a full studio backup (.json) or sync to Google Drive anytime.
+                  All projects, custom folders, SFX cues, and profile settings persist automatically in localStorage &amp; IndexedDB. Export or import a full studio backup (.json) anytime.
                 </p>
               </div>
 
@@ -458,15 +371,6 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
                     }}
                   />
                 </label>
-
-                <button
-                  type="button"
-                  onClick={driveToken ? onSyncNowToDrive : onOpenDriveSettings}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 px-3.5 py-2 text-xs font-semibold text-white cursor-pointer whitespace-nowrap"
-                >
-                  <CloudUpload className="w-3.5 h-3.5 text-sky-400" />
-                  {driveToken ? 'Google Drive Sync' : 'Connect Drive'}
-                </button>
               </div>
             </section>
           </div>
@@ -808,7 +712,7 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
         </div>
       )}
 
-      {/* Add SFX Modal (Cloud Drive Sync + Local Upload Fallback) */}
+      {/* Add SFX Modal (Local Device File Upload) */}
       {addSfxModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4">
           <div className="w-full max-w-lg rounded-2xl bg-white text-slate-900 border border-slate-200 shadow-2xl p-5 sm:p-6 space-y-4">
@@ -818,7 +722,7 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
                   Add New SFX
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Import directly from Cloud Drive or upload audio files from your device
+                  Upload audio files from your device directly into your studio SFX library
                 </p>
               </div>
               <button
@@ -831,82 +735,13 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
               </button>
             </div>
 
-            {/* Section 1: Cloud Drive Sync */}
-            <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-                  <Cloud className="w-4 h-4 text-sky-600" />
-                  SFX from Cloud Drive
-                </div>
-                {driveToken && (
-                  <button
-                    type="button"
-                    onClick={handleFetchDriveAudio}
-                    disabled={loadingDriveSfx}
-                    className="text-xs font-semibold text-emerald-700 hover:text-emerald-800 cursor-pointer"
-                  >
-                    {loadingDriveSfx ? 'Loading…' : 'Refresh'}
-                  </button>
-                )}
-              </div>
-
-              {!driveToken ? (
-                <div className="space-y-2.5">
-                  <p className="text-xs text-slate-600">
-                    Sign in with Google to browse and import audio files stored in your Google Drive.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await onGoogleSignIn();
-                    }}
-                    className="inline-flex items-center gap-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white px-4 py-2 text-xs font-semibold cursor-pointer"
-                  >
-                    <Cloud className="w-3.5 h-3.5" />
-                    Connect Google Drive
-                  </button>
-                </div>
-              ) : (
-                <div className="space-y-2 max-h-48 overflow-y-auto">
-                  {driveAudioError && (
-                    <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-2.5">
-                      {driveAudioError}
-                    </div>
-                  )}
-                  {driveAudioFiles.map((file) => (
-                    <div
-                      key={file.id}
-                      className="flex items-center justify-between gap-2 rounded-xl bg-white border border-slate-200 px-3 py-2"
-                    >
-                      <div className="min-w-0">
-                        <div className="text-xs font-semibold text-slate-900 truncate">
-                          {file.name}
-                        </div>
-                        <div className="text-[11px] text-slate-500">{file.mimeType}</div>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={importingDriveFileId === file.id}
-                        onClick={() => handleImportSingleDriveSfx(file)}
-                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer shrink-0 disabled:opacity-60"
-                      >
-                        <Download className="w-3 h-3" />
-                        {importingDriveFileId === file.id ? 'Importing…' : 'Import'}
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {/* Section 2: Offline / Local File Fallback */}
-            <div className="rounded-2xl border border-slate-200 bg-white p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="rounded-2xl border border-slate-200 bg-slate-50/60 p-4 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <div className="text-sm font-semibold text-slate-900">
-                  Offline / Device File Upload
+                  Device Audio Upload
                 </div>
                 <div className="text-xs text-slate-500">
-                  MP3, WAV, or OGG files are saved directly to your IndexedDB library
+                  MP3, WAV, or OGG files are saved directly to your browser IndexedDB library
                 </div>
               </div>
 
@@ -928,9 +763,9 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
                 type="button"
                 onClick={() => localSfxInputRef.current?.click()}
                 data-testid="tools-local-sfx-upload-btn"
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 px-3.5 py-2 text-xs font-semibold text-slate-800 cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white cursor-pointer whitespace-nowrap"
               >
-                <HardDriveUpload className="w-4 h-4 text-emerald-700" />
+                <HardDriveUpload className="w-4 h-4" />
                 Choose Audio Files
               </button>
             </div>

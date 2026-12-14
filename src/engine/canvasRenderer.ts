@@ -1,5 +1,6 @@
-import type { BgMode, SceneBlock, VisualStylePreset } from '../types/studio';
+import type { BgMode, SceneBlock, SceneMediaAttachment, VisualStylePreset } from '../types/studio';
 import { clamp, getSceneIndexAtTime } from '../utils/timelineMath';
+import { drawPinterestScene } from './pinterestCanvasScenes';
 
 export const STAGE_W = 1080;
 export const STAGE_H = 1920;
@@ -13,6 +14,81 @@ const ob = (x: number) => {
   return 1 + (c + 1) * Math.pow(x - 1, 3) + c * Math.pow(x - 1, 2);
 };
 const pr = (f: number, a: number, b: number) => clamp((f - a) / Math.max(0.0001, b - a), 0, 1);
+
+function drawSceneMediaOverlay(
+  ctx: CanvasRenderingContext2D,
+  media: SceneMediaAttachment | undefined,
+  f: number,
+  mediaImages?: Map<string, HTMLImageElement>
+) {
+  if (!media || !media.blobKey || !mediaImages) return;
+  const img = mediaImages.get(media.blobKey);
+  if (!img) return;
+
+  const fitMode = media.fitMode || 'fullscreen';
+  const scale = media.scale ?? 1.0;
+  const xOffset = media.xOffset ?? 0;
+  const yOffset = media.yOffset ?? 0;
+  const opacity = media.opacity ?? 1.0;
+  const animStyle = media.animationStyle || 'fade';
+
+  let animAlpha = opacity;
+  let animScale = scale;
+  let animX = xOffset;
+  let animY = yOffset;
+
+  if (animStyle === 'fade') {
+    animAlpha *= pr(f, 0, 0.15);
+  } else if (animStyle === 'zoom') {
+    animScale *= (0.7 + 0.3 * eo(pr(f, 0, 0.2)));
+  } else if (animStyle === 'bounce') {
+    animScale *= (0.6 + 0.4 * ob(pr(f, 0, 0.25)));
+  } else if (animStyle === 'slide') {
+    animX += (1 - eo(pr(f, 0, 0.2))) * -300;
+  }
+
+  ctx.save();
+  ctx.globalAlpha *= clamp(animAlpha, 0, 1);
+
+  if (fitMode === 'fullscreen') {
+    const targetW = STAGE_W * animScale;
+    const targetH = STAGE_H * animScale;
+    const dx = (STAGE_W - targetW) / 2 + animX;
+    const dy = (STAGE_H - targetH) / 2 + animY;
+    ctx.drawImage(img, dx, dy, targetW, targetH);
+  } else if (fitMode === 'pip') {
+    const pw = 520 * animScale;
+    const ph = 320 * animScale;
+    const px = (STAGE_W - pw) / 2 + animX;
+    const py = 360 + animY;
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,0.6)';
+    ctx.shadowBlur = 40;
+    ctx.beginPath();
+    ctx.roundRect(px, py, pw, ph, 24);
+    ctx.clip();
+    ctx.drawImage(img, px, py, pw, ph);
+    ctx.restore();
+    ctx.strokeStyle = '#00F5D4';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.roundRect(px, py, pw, ph, 24);
+    ctx.stroke();
+  } else if (fitMode === 'split') {
+    const pw = STAGE_W * animScale;
+    const ph = (STAGE_H / 2) * animScale;
+    const px = (STAGE_W - pw) / 2 + animX;
+    const py = 200 + animY;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, STAGE_W, STAGE_H / 2 + 100);
+    ctx.clip();
+    ctx.drawImage(img, px, py, pw, ph);
+    ctx.restore();
+  }
+
+  ctx.restore();
+}
 
 interface ThemeColors {
   ink: string;
@@ -557,15 +633,19 @@ function drawCaptionWindow(
   fallbackText: string,
   f: number,
   accent: string,
-  mode: BgMode
+  mode: BgMode,
+  position?: 'top' | 'center' | 'bottom',
+  fontSize?: number
 ) {
   const usable = chunks && chunks.length > 0 ? chunks : [fallbackText];
   const ci = Math.min(usable.length - 1, Math.floor(clamp(f, 0, 0.999) * usable.length));
   const capText = usable[ci];
-  const lines = wrapTextLines(ctx, capText, STAGE_W - 220, `700 40px ${FONT_STACK}`);
-  const lh = 56;
+  const sz = fontSize || 40;
+  const lines = wrapTextLines(ctx, capText, STAGE_W - 220, `700 ${sz}px ${FONT_STACK}`);
+  const lh = sz * 1.4;
   const boxH = Math.max(128, lines.length * lh + 48);
-  const boxY = 1520;
+  const boxY = position === 'top' ? 320 : position === 'center' ? 960 : 1520;
+
   drawRect(
     ctx,
     540,
@@ -584,7 +664,7 @@ function drawCaptionWindow(
     }
   );
   drawText(ctx, lines, 540, boxY, { ink: '#fff', a1: accent, card: '' }, {
-    size: 40,
+    size: sz,
     w: 700,
     c: '#ffffff',
     lh,
@@ -601,9 +681,9 @@ function drawLucidHeaderAndBars(
   titleBn: string,
   primary: string,
   textColor: string,
-  mode: BgMode
+  mode: BgMode,
+  customTitle?: string
 ) {
-  // Segmented top progress track
   const barW = STAGE_W - 192;
   const gap = 10;
   const segW = (barW - gap * Math.max(0, totalScenes - 1)) / Math.max(1, totalScenes);
@@ -633,7 +713,7 @@ function drawLucidHeaderAndBars(
     G,
     { size: 24, w: 700, c: primary, p: pr(f, 0, 0.14) }
   );
-  const cleanTitle = titleBn.replace(/…$/, '');
+  const cleanTitle = (customTitle || titleBn).replace(/…$/, '');
   const titleSize = cleanTitle.length > 18 ? 54 : 70;
   const titleLines = wrapTextLines(ctx, cleanTitle, STAGE_W - 150, `800 ${titleSize}px ${FONT_STACK}`).slice(0, 2);
   drawText(ctx, titleLines, 540, titleLines.length > 1 ? 264 : 254, G, {
@@ -661,7 +741,6 @@ function drawMotifGraphic(
   if (motif === 'crown') {
     const hoverY = Math.sin(t * 2.2) * 18;
     const cy = 760 + hoverY;
-    // Rotating god-rays portal behind island
     ctx.save();
     ctx.translate(540, cy);
     ctx.rotate(t * 0.35);
@@ -673,7 +752,6 @@ function drawMotifGraphic(
     ctx.restore();
 
     drawBlob(ctx, 540, cy, 290, secondary, 0.48);
-    // Glowing holographic pedestal under crown
     const pedP = pr(f, 0.05, 0.25);
     if (pedP > 0) {
       ctx.save();
@@ -693,7 +771,6 @@ function drawMotifGraphic(
       ctx.restore();
     }
 
-    // Elastic bounce-in Crown
     const cp = pr(f, 0.08, 0.32);
     if (cp > 0) {
       ctx.save();
@@ -726,7 +803,6 @@ function drawMotifGraphic(
       ctx.restore();
     }
 
-    // Floating control badge & clock on sides
     drawRect(ctx, 275, cy - 150, 150, 150, 75, 'rgba(15,23,42,0.85)', pr(f, 0.2, 0.4), {
       st: accent,
       lw: 3,
@@ -755,7 +831,6 @@ function drawMotifGraphic(
   if (motif === 'brain') {
     const cy = 690;
     drawBlob(ctx, 540, cy, 260, primary, 0.35);
-    // Stylized Neural Brain Lobes
     const bp = pr(f, 0.04, 0.25);
     ctx.save();
     ctx.globalAlpha *= clamp(bp * 1.5, 0, 1);
@@ -769,7 +844,6 @@ function drawMotifGraphic(
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
-    // Synaptic spark packets
     const sparkX = Math.sin(t * 3.4) * 78;
     const sparkY = Math.cos(t * 2.6) * 42;
     ctx.fillStyle = accent;
@@ -783,7 +857,6 @@ function drawMotifGraphic(
     ctx.fill();
     ctx.restore();
 
-    // 2x2 Memory Grid + Non-REM / REM Split Bar
     [
       ['Non-REM', 'ধাপ ১: শরীর রিকভারি', 360, primary, 0.25],
       ['REM Sleep', 'ধাপ ২: জীবন্ত স্বপ্ন', 720, secondary, 0.45],
@@ -808,7 +881,6 @@ function drawMotifGraphic(
       });
     });
 
-    // Split bar
     drawRect(ctx, 540, 1110, 740, 26, 13, 'rgba(255,255,255,0.12)', pr(f, 0.4, 0.6));
     drawRect(ctx, 365, 1110, 380, 26, 13, primary, pr(f, 0.45, 0.68));
     drawRect(ctx, 730, 1110, 340, 26, 13, secondary, pr(f, 0.55, 0.78));
@@ -818,7 +890,6 @@ function drawMotifGraphic(
   if (motif === 'ecg') {
     const cy = 730;
     const breathe = 1 + Math.sin(t * 1.4) * 0.08;
-    // Concentric calm breathing rings
     [220, 165, 110].forEach((rad, i) => {
       ctx.save();
       ctx.strokeStyle = i === 0 ? `${primary}55` : i === 1 ? `${secondary}88` : accent;
@@ -829,7 +900,6 @@ function drawMotifGraphic(
       ctx.restore();
     });
 
-    // Slow sweeping ECG waveform
     ctx.save();
     ctx.strokeStyle = secondary;
     ctx.lineWidth = 7;
@@ -854,7 +924,6 @@ function drawMotifGraphic(
     ctx.stroke();
     ctx.restore();
 
-    // Cellular repair sparkles
     for (let i = 0; i < 5; i++) {
       const sx = 240 + i * 150;
       const sy = cy - 230 + Math.sin(t * 1.8 + i) * 26;
@@ -878,7 +947,6 @@ function drawMotifGraphic(
   if (motif === 'eye') {
     const cy = 670;
     drawBlob(ctx, 540, cy, 280, secondary, 0.35);
-    // Stylized Expressive Eye with rapid saccades
     ctx.save();
     ctx.translate(540, cy);
     ctx.fillStyle = '#0B0E1A';
@@ -894,7 +962,6 @@ function drawMotifGraphic(
     ctx.fill();
     ctx.stroke();
 
-    // Rapid eye saccade darting motion
     const saccadeStep = Math.floor(t * 7.5);
     const dartX = Math.sin(saccadeStep * 2.7) * 62;
     const dartY = Math.cos(saccadeStep * 1.9) * 18;
@@ -912,7 +979,6 @@ function drawMotifGraphic(
     ctx.fill();
     ctx.restore();
 
-    // Cinema story cards below eye
     [
       ['STORY FRAME 01', 'জীবন্ত স্বপ্ন', 270, 0.2],
       ['STORY FRAME 02', 'কালার ও মোশন', 540, 0.38],
@@ -933,7 +999,6 @@ function drawMotifGraphic(
 
   if (motif === 'logic-gauge') {
     const cy = 650;
-    // Logic & Self-Awareness Arc Gauge
     ctx.save();
     ctx.translate(540, cy + 40);
     ctx.strokeStyle = 'rgba(255,255,255,0.14)';
@@ -961,7 +1026,6 @@ function drawMotifGraphic(
     drawRect(ctx, 540, cy + 35, 260, 74, 37, primary, pr(f, 0.18, 0.36), { pop: 1 });
     drawText(ctx, 'ACTIVE · ON', 540, cy + 37, G, { size: 34, w: 800, c: '#090D16' });
 
-    // Sleep Pattern / Stress / Habit factor cards
     [
       ['Sleep Pattern', 'ঘুমের প্যাটার্ন', 240, primary, 0.36],
       ['Stress', 'মানসিক চাপ', 540, secondary, 0.5],
@@ -992,7 +1056,6 @@ function drawMotifGraphic(
   if (motif === 'balance') {
     const cy = 740;
     const sway = Math.sin(t * 2) * 18;
-    // Left Orb: Dream Control
     drawBlob(ctx, 315, cy + sway, 190, primary, 0.32);
     drawRect(ctx, 315, cy + sway, 320, 320, 160, 'rgba(6, 182, 212, 0.15)', pr(f, 0.08, 0.28), {
       st: primary,
@@ -1006,7 +1069,6 @@ function drawMotifGraphic(
       lh: 56,
     });
 
-    // Right Orb: 100% Normal Checkmark
     drawBlob(ctx, 765, cy - sway, 190, secondary, 0.32);
     drawRect(ctx, 765, cy - sway, 320, 320, 160, 'rgba(250, 204, 21, 0.14)', pr(f, 0.25, 0.45), {
       st: secondary,
@@ -1020,7 +1082,6 @@ function drawMotifGraphic(
       lh: 56,
     });
 
-    // Center badge
     drawRect(ctx, 540, 1055, 680, 110, 55, accent, pr(f, 0.48, 0.68), { pop: 1 });
     drawText(ctx, 'দুইটাই স্বাভাবিক — 100% Normal', 540, 1057, G, {
       size: 38,
@@ -1035,7 +1096,6 @@ function drawMotifGraphic(
     const pulse = 1 + Math.sin(t * 3.5) * 0.04;
     drawBlob(ctx, 540, cy, 300, secondary, 0.38);
 
-    // Pulsing Comment Bubble
     drawRect(ctx, 540, cy - 85, 660, 210, 48, 'rgba(255, 46, 147, 0.16)', pr(f, 0.06, 0.28), {
       st: secondary,
       lw: 4,
@@ -1051,7 +1111,6 @@ function drawMotifGraphic(
       k: pulse,
     });
 
-    // Follow Button Badge + Cursor Tap
     const fp = pr(f, 0.32, 0.56);
     drawRect(ctx, 540, cy + 165, 520, 128, 64, primary, fp, {
       pop: 1,
@@ -1065,7 +1124,6 @@ function drawMotifGraphic(
       p: fp,
     });
 
-    // Animated cursor tap
     const tapX = 760 - eo(pr(f, 0.45, 0.72)) * 90;
     const tapY = cy + 215 - eo(pr(f, 0.45, 0.72)) * 35;
     if (f > 0.42) {
@@ -1090,7 +1148,6 @@ function drawMotifGraphic(
     return;
   }
 
-  // Fallback geometric ring motif for chart / custom prompts
   ctx.save();
   ctx.translate(540, 720);
   const pulse = 1 + Math.sin(t * 2.4) * 0.04;
@@ -1115,7 +1172,8 @@ function drawLucidScene(
   totalScenes: number,
   f: number,
   t: number,
-  mode: BgMode
+  mode: BgMode,
+  mediaImages?: Map<string, HTMLImageElement>
 ) {
   const pal = scene.customPalette || {
     bg: '#090B1A',
@@ -1124,6 +1182,7 @@ function drawLucidScene(
     accent: '#FF2A85',
     text: '#F8FAFC',
   };
+  const bgCol = scene.overrides?.colorTint || pal.bg;
   const textCol = pal.text || '#F8FAFC';
 
   if (mode === 'black') {
@@ -1131,17 +1190,19 @@ function drawLucidScene(
   } else if (mode === 'green') {
     fillBg(ctx, '#00FF00');
   } else {
-    fillBg(ctx, pal.bg);
+    fillBg(ctx, bgCol);
     drawBlob(ctx, 540, 680, 680, pal.secondary, 0.34);
     drawBlob(ctx, 260, 380, 420, pal.primary, 0.18);
     drawGrid(ctx, `${pal.primary}12`, 64, t * 10);
   }
 
+  drawSceneMediaOverlay(ctx, scene.overrides?.media, f, mediaImages);
+
   const titleParts = scene.title.match(/^(.+?)\s*\((.+?)\)$/);
   const titleBn = titleParts ? titleParts[1].trim() : scene.title;
   const titleEn = titleParts ? titleParts[2].trim() : 'Motion Stage';
 
-  drawLucidHeaderAndBars(ctx, scene.index, totalScenes, f, titleEn, titleBn, pal.primary, textCol, mode);
+  drawLucidHeaderAndBars(ctx, scene.index, totalScenes, f, titleEn, titleBn, pal.primary, textCol, mode, scene.overrides?.customTitle);
   drawMotifGraphic(
     ctx,
     scene.visualMotif || 'crown',
@@ -1152,10 +1213,21 @@ function drawLucidScene(
     pal.accent,
     textCol
   );
-  drawCaptionWindow(ctx, scene.captionChunks, scene.scriptText, f, pal.accent, mode);
+
+  if (scene.overrides?.kineticCaptionsEnabled !== false) {
+    drawCaptionWindow(
+      ctx,
+      scene.captionChunks,
+      scene.overrides?.customScriptText || scene.scriptText,
+      f,
+      pal.accent,
+      mode,
+      scene.overrides?.captionPosition,
+      scene.overrides?.captionFontSize
+    );
+  }
 }
 
-// ---------- Dynamic Multi-Style Motion Graphics Engine (for any new video) ----------
 function wrapTextLines(ctx: CanvasRenderingContext2D, text: string, maxWidth: number, font: string): string[] {
   ctx.save();
   ctx.font = font;
@@ -1268,7 +1340,8 @@ function drawDynamicBg(
   scene?: SceneBlock
 ) {
   const pal = getPresetPalette(preset, scene);
-  fillBg(ctx, pal.bgBase);
+  const baseBg = scene?.overrides?.colorTint || pal.bgBase;
+  fillBg(ctx, baseBg);
   drawBlob(ctx, 260 + Math.sin(t * 0.5) * 60, 440, 560, pal.blobA, pal.isLight ? 0.65 : 0.45);
   drawBlob(ctx, 840, 1280 + Math.cos(t * 0.4) * 65, 580, pal.blobB, pal.isLight ? 0.55 : 0.38);
   drawGrid(ctx, pal.gridColor, 60, t * 10);
@@ -1280,33 +1353,15 @@ function drawDynamicSceneContent(
   totalScenes: number,
   f: number,
   t: number,
-  mode: BgMode
+  mode: BgMode,
+  mediaImages?: Map<string, HTMLImageElement>
 ) {
   if (scene.visualMotif && scene.customPalette) {
-    drawLucidHeaderAndBars(
-      ctx,
-      scene.index,
-      totalScenes,
-      f,
-      scene.stylePreset,
-      scene.title,
-      scene.customPalette.primary,
-      scene.customPalette.text || '#F8FAFC',
-      mode
-    );
-    drawMotifGraphic(
-      ctx,
-      scene.visualMotif,
-      f,
-      t,
-      scene.customPalette.primary,
-      scene.customPalette.secondary,
-      scene.customPalette.accent,
-      scene.customPalette.text || '#F8FAFC'
-    );
-    drawCaptionWindow(ctx, scene.captionChunks, scene.scriptText, f, scene.customPalette.accent, mode);
+    drawLucidScene(ctx, scene, totalScenes, f, t, mode, mediaImages);
     return;
   }
+
+  drawSceneMediaOverlay(ctx, scene.overrides?.media, f, mediaImages);
 
   const pal = getPresetPalette(scene.stylePreset, scene);
   const overrideBg = mode !== 'scene';
@@ -1314,7 +1369,6 @@ function drawDynamicSceneContent(
   const cardBg = overrideBg && pal.isLight ? 'rgba(255,255,255,0.14)' : pal.cardBg;
   const G: ThemeColors = { ink, a1: pal.accent2, card: cardBg };
 
-  // Scene pill marker at top
   const headP = pr(f, 0, 0.14);
   drawRect(ctx, 540, 230, 320, 62, 31, pal.accent, headP, { pop: 1 });
   drawText(ctx, `SCENE ${String(scene.index + 1).padStart(2, '0')}`, 540, 231, G, {
@@ -1324,9 +1378,10 @@ function drawDynamicSceneContent(
     p: headP,
   });
 
+  const activeScript = scene.overrides?.customScriptText || scene.scriptText;
   const beats = scene.beats.length > 0
     ? scene.beats
-    : [{ id: 'b0', timeOffsetRatio: 0.05, text: scene.scriptText, emphasisWords: [], visualType: 'headline' as const }];
+    : [{ id: 'b0', timeOffsetRatio: 0.05, text: activeScript, emphasisWords: [], visualType: 'headline' as const }];
 
   const totalBeats = beats.length;
   const startY = totalBeats === 1 ? 880 : totalBeats === 2 ? 640 : 520;
@@ -1335,9 +1390,10 @@ function drawDynamicSceneContent(
   beats.forEach((beat, idx) => {
     const p = pr(f, beat.timeOffsetRatio, Math.min(1, beat.timeOffsetRatio + 0.16));
     const y = startY + idx * stepY;
+    const beatText = idx === 0 && scene.overrides?.customScriptText ? scene.overrides.customScriptText : beat.text;
 
     if (beat.visualType === 'headline' && idx === 0) {
-      const lines = wrapTextLines(ctx, beat.text, 880, `800 68px ${FONT_STACK}`);
+      const lines = wrapTextLines(ctx, beatText, 880, `800 68px ${FONT_STACK}`);
       drawText(ctx, lines, 540, totalBeats === 1 ? 840 : 450, G, {
         size: lines.length > 2 ? 58 : 68,
         w: 800,
@@ -1356,39 +1412,12 @@ function drawDynamicSceneContent(
         8,
         eo(pr(f, 0.1, 0.24))
       );
-
-      // Animated kinetic cursor on highlight
-      if (scene.stylePreset === 'dark-neon' || scene.stylePreset === 'ai-tutorial') {
-        const cp = pr(f, 0.14, 0.34);
-        if (cp > 0 && cp < 0.98) {
-          const cx = 740 - (1 - eo(cp)) * 180;
-          const cy = (totalBeats === 1 ? 840 : 450) + 60;
-          ctx.save();
-          ctx.globalAlpha *= clamp(cp * 2, 0, 1);
-          ctx.translate(cx, cy);
-          ctx.fillStyle = '#ffffff';
-          ctx.strokeStyle = '#0f172a';
-          ctx.lineWidth = 4;
-          ctx.beginPath();
-          ctx.moveTo(0, 0);
-          ctx.lineTo(0, 44);
-          ctx.lineTo(12, 34);
-          ctx.lineTo(24, 52);
-          ctx.lineTo(32, 48);
-          ctx.lineTo(20, 30);
-          ctx.lineTo(36, 28);
-          ctx.closePath();
-          ctx.fill();
-          ctx.stroke();
-          ctx.restore();
-        }
-      }
       return;
     }
 
     if (beat.visualType === 'strike') {
       const dim = 1 - 0.65 * pr(f, beat.timeOffsetRatio + 0.2, beat.timeOffsetRatio + 0.32);
-      const lines = wrapTextLines(ctx, beat.text, 780, `600 50px ${FONT_STACK}`);
+      const lines = wrapTextLines(ctx, beatText, 780, `600 50px ${FONT_STACK}`);
       drawRect(ctx, 540, y, 860, 170, 36, 'rgba(239, 68, 68, 0.12)', p, {
         pop: 1,
         st: '#ef4444',
@@ -1424,7 +1453,7 @@ function drawDynamicSceneContent(
         k: 1 + 0.015 * Math.sin(t * 4) * p,
         sh: pal.accent,
       });
-      const lines = wrapTextLines(ctx, beat.text, 760, `800 54px ${FONT_STACK}`);
+      const lines = wrapTextLines(ctx, beatText, 760, `800 54px ${FONT_STACK}`);
       drawText(ctx, lines, 540, y, G, {
         size: 52,
         w: 800,
@@ -1436,7 +1465,6 @@ function drawDynamicSceneContent(
       return;
     }
 
-    // Standard card / bullet / split card
     drawRect(ctx, 540, y, 860, 180, 42, cardBg, p, {
       dy: 60,
       st: pal.cardBorder,
@@ -1452,7 +1480,7 @@ function drawDynamicSceneContent(
       p,
       dy: 60,
     });
-    const lines = wrapTextLines(ctx, beat.text, 640, `600 46px ${FONT_STACK}`);
+    const lines = wrapTextLines(ctx, beatText, 640, `600 46px ${FONT_STACK}`);
     drawText(ctx, lines, 245, y, G, {
       size: lines.length > 2 ? 40 : 46,
       w: 600,
@@ -1469,16 +1497,32 @@ function renderSingleScene(
   scene: SceneBlock,
   totalScenes: number,
   localTime: number,
-  mode: BgMode
+  mode: BgMode,
+  mediaImages?: Map<string, HTMLImageElement>
 ) {
+  const speedMul = scene.overrides?.motionSpeed ?? 1.0;
+  const adjustedTime = localTime * speedMul;
   const dur = Math.max(0.2, scene.end - scene.start);
-  const f = clamp(localTime / dur, 0, 1);
+  const f = clamp(adjustedTime / dur, 0, 1);
   const ov = mode !== 'scene';
 
   ctx.save();
 
-  if (scene.presetId && scene.presetId.startsWith('lucid-')) {
-    drawLucidScene(ctx, scene, totalScenes, f, localTime, mode);
+  if (scene.presetId && scene.presetId.startsWith('pinterest-')) {
+    drawPinterestScene(
+      ctx,
+      scene,
+      totalScenes,
+      f,
+      adjustedTime,
+      mode,
+      mediaImages,
+      drawSceneMediaOverlay,
+      drawLucidHeaderAndBars,
+      drawCaptionWindow
+    );
+  } else if (scene.presetId && scene.presetId.startsWith('lucid-')) {
+    drawLucidScene(ctx, scene, totalScenes, f, adjustedTime, mode, mediaImages);
   } else if (scene.presetId) {
     const isLightScene =
       scene.presetId === 'tawba-s1' ||
@@ -1504,55 +1548,66 @@ function renderSingleScene(
       card: lite ? 'rgba(255,255,255,.14)' : 'rgba(255,255,255,.84)',
     };
 
+    const tintBg = scene.overrides?.colorTint;
     if (ov) {
       fillBg(ctx, mode === 'black' ? '#000000' : '#00ff00');
     } else {
       switch (scene.presetId) {
         case 'tawba-s1':
-          fillBg(ctx, '#f1f0ec');
+          fillBg(ctx, tintBg || '#f1f0ec');
           drawBlob(ctx, 180, 300, 600, '#a7e3da', 0.5);
-          drawGrid(ctx, 'rgba(0,0,0,.05)', 60, localTime * 12);
+          drawGrid(ctx, 'rgba(0,0,0,.05)', 60, adjustedTime * 12);
           break;
         case 'tawba-s2':
-          fillBg(ctx, '#000');
+          fillBg(ctx, tintBg || '#000');
           drawBlob(ctx, 540, 800, 700, '#0b3a44', 0.8);
           drawBlob(ctx, 540, 1330, 500, '#3a2a05', 0.7);
           break;
         case 'tawba-s3':
-          drawGlassBg(ctx, localTime);
+          if (tintBg) fillBg(ctx, tintBg);
+          else drawGlassBg(ctx, adjustedTime);
           break;
         case 'tawba-s4': {
-          const g = ctx.createRadialGradient(540, 860, 60, 540, 960, 1200);
-          g.addColorStop(0, '#f2f2f2');
-          g.addColorStop(1, '#8d8d8d');
-          ctx.fillStyle = g;
-          ctx.fillRect(0, 0, STAGE_W, STAGE_H);
+          if (tintBg) {
+            fillBg(ctx, tintBg);
+          } else {
+            const g = ctx.createRadialGradient(540, 860, 60, 540, 960, 1200);
+            g.addColorStop(0, '#f2f2f2');
+            g.addColorStop(1, '#8d8d8d');
+            ctx.fillStyle = g;
+            ctx.fillRect(0, 0, STAGE_W, STAGE_H);
+          }
           break;
         }
         case 'tawba-s5':
-          fillBg(ctx, '#0a0a0a');
-          drawGrid(ctx, 'rgba(212,175,55,.07)', 60, localTime * 8);
+          fillBg(ctx, tintBg || '#0a0a0a');
+          drawGrid(ctx, 'rgba(212,175,55,.07)', 60, adjustedTime * 8);
           drawBlob(ctx, 540, 1000, 800, '#2a2108', 0.8);
           break;
         case 'tawba-s6':
-          drawGlassBg(ctx, localTime);
-          drawBlob(ctx, 800, 420, 420, '#8fe3d3', 0.55);
+          if (tintBg) fillBg(ctx, tintBg);
+          else {
+            drawGlassBg(ctx, adjustedTime);
+            drawBlob(ctx, 800, 420, 420, '#8fe3d3', 0.55);
+          }
           break;
       }
     }
+
+    drawSceneMediaOverlay(ctx, scene.overrides?.media, f, mediaImages);
 
     switch (scene.presetId) {
       case 'tawba-s1':
         drawTawbaS1(ctx, f, G);
         break;
       case 'tawba-s2':
-        drawTawbaS2(ctx, f, localTime, G);
+        drawTawbaS2(ctx, f, adjustedTime, G);
         break;
       case 'tawba-s3':
-        drawTawbaS3(ctx, f, localTime, G);
+        drawTawbaS3(ctx, f, adjustedTime, G);
         break;
       case 'tawba-s4':
-        drawTawbaS4(ctx, f, localTime, G);
+        drawTawbaS4(ctx, f, adjustedTime, G);
         break;
       case 'tawba-s5':
         drawTawbaS5(ctx, f, G);
@@ -1565,9 +1620,9 @@ function renderSingleScene(
     if (ov) {
       fillBg(ctx, mode === 'black' ? '#000000' : '#00ff00');
     } else {
-      drawDynamicBg(ctx, scene.stylePreset, localTime, scene);
+      drawDynamicBg(ctx, scene.stylePreset, adjustedTime, scene);
     }
-    drawDynamicSceneContent(ctx, scene, totalScenes, f, localTime, mode);
+    drawDynamicSceneContent(ctx, scene, totalScenes, f, adjustedTime, mode, mediaImages);
   }
 
   ctx.restore();
@@ -1577,7 +1632,8 @@ export function renderStageFrame(
   ctx: CanvasRenderingContext2D,
   scenes: SceneBlock[],
   time: number,
-  mode: BgMode
+  mode: BgMode,
+  mediaImages?: Map<string, HTMLImageElement>
 ): number {
   if (scenes.length === 0) {
     fillBg(ctx, '#0b0e14');
@@ -1591,13 +1647,13 @@ export function renderStageFrame(
 
   if (idx > 0 && localTime < 0.35) {
     const prev = scenes[idx - 1];
-    renderSingleScene(ctx, prev, totalScenes, Math.max(0.1, prev.end - prev.start), mode);
+    renderSingleScene(ctx, prev, totalScenes, Math.max(0.1, prev.end - prev.start), mode, mediaImages);
     ctx.save();
     ctx.globalAlpha *= eo(localTime / 0.35);
-    renderSingleScene(ctx, current, totalScenes, localTime, mode);
+    renderSingleScene(ctx, current, totalScenes, localTime, mode, mediaImages);
     ctx.restore();
   } else {
-    renderSingleScene(ctx, current, totalScenes, localTime, mode);
+    renderSingleScene(ctx, current, totalScenes, localTime, mode, mediaImages);
   }
 
   return idx;

@@ -1,36 +1,41 @@
 import React, { useRef, useState } from 'react';
 import {
-  CloudUpload,
   Download,
   FileCode2,
   FileText,
   Film,
   GripVertical,
+  Image as ImageIcon,
   Play,
   Plus,
+  RotateCcw,
+  Sliders,
   Sparkles,
   Trash2,
+  Type,
+  Upload,
   Volume2,
 } from 'lucide-react';
 import type {
   RecordedOutput,
   SceneBlock,
+  SceneOverrideSettings,
   SfxCatalogItem,
   SfxCue,
 } from '../types/studio';
 import { formatTime, formatTimePrecise } from '../utils/timelineMath';
 
 interface SfxPlacementPadProps {
-  activeTab: 'pad' | 'script' | 'outputs';
-  onChangeTab: (tab: 'pad' | 'script' | 'outputs') => void;
+  activeTab: 'pad' | 'script' | 'scene' | 'outputs';
+  onChangeTab: (tab: 'pad' | 'script' | 'scene' | 'outputs') => void;
   scenes: SceneBlock[];
+  activeSceneIdx: number;
   sfxCues: SfxCue[];
   catalog: SfxCatalogItem[];
   currentTime: number;
   totalDuration: number;
   rawScript: string;
   recordedOutputs: RecordedOutput[];
-  driveConnected: boolean;
   onSeek: (time: number) => void;
   onShiftCue: (cueId: string, newTime: number) => void;
   onUpdateCue: (cueId: string, patch: Partial<SfxCue>) => void;
@@ -38,8 +43,11 @@ interface SfxPlacementPadProps {
   onAddCue: (sfxKey: string, timestamp: number) => void;
   onPreviewSfx: (sfxKey: string, volume?: number) => void;
   onReapplyScriptAutoMap: (updatedScript: string) => void;
+  onUpdateSceneOverride: (sceneIndex: number, patch: Partial<SceneOverrideSettings>) => void;
+  onUploadSceneMedia: (sceneIndex: number, file: File) => Promise<void>;
+  onRemoveSceneMedia: (sceneIndex: number) => void;
+  onResetSceneOverrides: (sceneIndex: number) => void;
   onDownloadOutput: (output: RecordedOutput) => void;
-  onUploadOutputToDrive: (output: RecordedOutput) => void;
   onExportSingleHtml: () => void;
 }
 
@@ -50,6 +58,7 @@ const SCENE_COLORS = [
   'bg-amber-500/20 border-amber-400/40 text-amber-200',
   'bg-rose-500/20 border-rose-400/40 text-rose-200',
   'bg-violet-500/20 border-violet-400/40 text-violet-200',
+  'bg-pink-500/20 border-pink-400/40 text-pink-200',
 ];
 
 const CATEGORY_DOT: Record<string, string> = {
@@ -67,13 +76,13 @@ export const SfxPlacementPad: React.FC<SfxPlacementPadProps> = ({
   activeTab,
   onChangeTab,
   scenes,
+  activeSceneIdx,
   sfxCues,
   catalog,
   currentTime,
   totalDuration,
   rawScript,
   recordedOutputs,
-  driveConnected,
   onSeek,
   onShiftCue,
   onUpdateCue,
@@ -81,16 +90,21 @@ export const SfxPlacementPad: React.FC<SfxPlacementPadProps> = ({
   onAddCue,
   onPreviewSfx,
   onReapplyScriptAutoMap,
+  onUpdateSceneOverride,
+  onUploadSceneMedia,
+  onRemoveSceneMedia,
+  onResetSceneOverrides,
   onDownloadOutput,
-  onUploadOutputToDrive,
   onExportSingleHtml,
 }) => {
   const trackRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [selectedCueId, setSelectedCueId] = useState<string | null>(sfxCues[0]?.id ?? null);
   const [addSfxKey, setAddSfxKey] = useState<string>(catalog[0]?.key ?? 'Whoosh.mp3');
-  const [draggingCueId, setDraggingCueId] = useState<string | null>(null);
   const [scriptDraft, setScriptDraft] = useState<string>(rawScript);
   const [lastSyncedRawScript, setLastSyncedRawScript] = useState<string>(rawScript);
+  const [selectedInspectorSceneIdx, setSelectedInspectorSceneIdx] = useState<number>(activeSceneIdx);
+  const [draggingCueId, setDraggingCueId] = useState<string | null>(null);
 
   if (rawScript !== lastSyncedRawScript) {
     setLastSyncedRawScript(rawScript);
@@ -98,6 +112,7 @@ export const SfxPlacementPad: React.FC<SfxPlacementPadProps> = ({
   }
 
   const selectedCue = sfxCues.find((c) => c.id === selectedCueId) ?? sfxCues[0] ?? null;
+  const currentSceneInspector = scenes[selectedInspectorSceneIdx] || scenes[0];
 
   const clientXToTime = (clientX: number): number => {
     const el = trackRef.current;
@@ -112,42 +127,13 @@ export const SfxPlacementPad: React.FC<SfxPlacementPadProps> = ({
     onSeek(clientXToTime(e.clientX));
   };
 
-  const handleMarkerPointerDown = (
-    e: React.PointerEvent<HTMLButtonElement>,
-    cue: SfxCue
-  ) => {
-    e.stopPropagation();
-    e.currentTarget.setPointerCapture(e.pointerId);
-    setSelectedCueId(cue.id);
-    setDraggingCueId(cue.id);
-  };
-
-  const handleMarkerPointerMove = (
-    e: React.PointerEvent<HTMLButtonElement>,
-    cue: SfxCue
-  ) => {
-    if (draggingCueId !== cue.id) return;
-    const newTime = clientXToTime(e.clientX);
-    onShiftCue(cue.id, newTime);
-  };
-
-  const handleMarkerPointerUp = (
-    e: React.PointerEvent<HTMLButtonElement>,
-    cue: SfxCue
-  ) => {
-    if (draggingCueId === cue.id) {
-      e.currentTarget.releasePointerCapture(e.pointerId);
-      setDraggingCueId(null);
-    }
-  };
-
   const catalogMap = new Map(catalog.map((c) => [c.key, c]));
   const playheadPct = totalDuration > 0 ? Math.min(100, (currentTime / totalDuration) * 100) : 0;
 
   return (
-    <aside className="w-full xl:w-[440px] shrink-0 border-t xl:border-t-0 xl:border-l border-[#22293A] bg-[#10141D] flex flex-col min-h-[460px] xl:min-h-0 xl:h-full">
-      {/* Header Tabs */}
-      <div className="flex items-center justify-between px-3 py-2 border-b border-[#22293A] bg-[#121620]">
+    <aside className="w-full xl:w-[460px] shrink-0 border-t xl:border-t-0 xl:border-l border-[#22293A] bg-[#10141D] flex flex-col min-h-[460px] xl:min-h-0 xl:h-full">
+      {/* Header Navigation Tabs */}
+      <div className="flex items-center justify-between px-2 py-2 border-b border-[#22293A] bg-[#121620] overflow-x-auto">
         <div className="flex items-center gap-1">
           <button
             type="button"
@@ -159,7 +145,19 @@ export const SfxPlacementPad: React.FC<SfxPlacementPadProps> = ({
                 : 'text-slate-400 hover:text-white hover:bg-[#1A2130]'
             }`}
           >
-            SFX Placement Pad
+            SFX Pad
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeTab('scene')}
+            data-testid="tab-scene-inspector"
+            className={`px-2.5 py-1 rounded text-xs font-medium transition cursor-pointer whitespace-nowrap ${
+              activeTab === 'scene'
+                ? 'bg-indigo-600 text-white'
+                : 'text-slate-400 hover:text-white hover:bg-[#1A2130]'
+            }`}
+          >
+            Scene &amp; Media
           </button>
           <button
             type="button"
@@ -171,7 +169,7 @@ export const SfxPlacementPad: React.FC<SfxPlacementPadProps> = ({
                 : 'text-slate-400 hover:text-white hover:bg-[#1A2130]'
             }`}
           >
-            Script & Tags
+            Script
           </button>
           <button
             type="button"
@@ -191,7 +189,6 @@ export const SfxPlacementPad: React.FC<SfxPlacementPadProps> = ({
       {/* Tab 1: Interactive SFX Placement Pad */}
       {activeTab === 'pad' && (
         <div className="flex-1 flex flex-col overflow-hidden">
-          {/* Add SFX at Playhead Bar */}
           <div className="px-3 py-2 border-b border-[#22293A] bg-[#0D1119] flex items-center gap-2">
             <select
               aria-label="Choose SFX to insert"
@@ -224,7 +221,6 @@ export const SfxPlacementPad: React.FC<SfxPlacementPadProps> = ({
             </button>
           </div>
 
-          {/* Draggable Timeline Track */}
           <div className="px-3 py-3 border-b border-[#22293A] bg-[#0B0E14]">
             <div className="flex items-center justify-between text-[10px] font-mono text-slate-400 mb-1.5">
               <span>TIMELINE PAD · DRAG MARKERS TO SHIFT TIMING</span>
@@ -237,7 +233,6 @@ export const SfxPlacementPad: React.FC<SfxPlacementPadProps> = ({
               data-testid="sfx-timeline-track"
               className="relative h-28 rounded-lg border border-[#252D40] bg-[#121620] overflow-hidden cursor-crosshair select-none"
             >
-              {/* Scene Segments Layer */}
               <div className="absolute inset-x-0 top-0 h-7 flex border-b border-[#22293A]">
                 {scenes.map((sc, idx) => {
                   const leftPct = totalDuration > 0 ? (sc.start / totalDuration) * 100 : 0;
@@ -251,13 +246,12 @@ export const SfxPlacementPad: React.FC<SfxPlacementPadProps> = ({
                         SCENE_COLORS[idx % SCENE_COLORS.length]
                       }`}
                     >
-                      S{idx + 1} · {sc.title}
+                      S{idx + 1}
                     </div>
                   );
                 })}
               </div>
 
-              {/* Draggable SFX Markers Layer */}
               <div className="absolute inset-x-0 top-7 bottom-0">
                 {sfxCues.map((cue, idx) => {
                   const pct =
@@ -275,9 +269,22 @@ export const SfxPlacementPad: React.FC<SfxPlacementPadProps> = ({
                       key={cue.id}
                       type="button"
                       data-testid={`sfx-marker-${cue.id}`}
-                      onPointerDown={(e) => handleMarkerPointerDown(e, cue)}
-                      onPointerMove={(e) => handleMarkerPointerMove(e, cue)}
-                      onPointerUp={(e) => handleMarkerPointerUp(e, cue)}
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        e.currentTarget.setPointerCapture(e.pointerId);
+                        setSelectedCueId(cue.id);
+                        setDraggingCueId(cue.id);
+                      }}
+                      onPointerMove={(e) => {
+                        if (draggingCueId !== cue.id) return;
+                        onShiftCue(cue.id, clientXToTime(e.clientX));
+                      }}
+                      onPointerUp={(e) => {
+                        if (draggingCueId === cue.id) {
+                          e.currentTarget.releasePointerCapture(e.pointerId);
+                          setDraggingCueId(null);
+                        }
+                      }}
                       onClick={(e) => {
                         e.stopPropagation();
                         setSelectedCueId(cue.id);
@@ -285,7 +292,7 @@ export const SfxPlacementPad: React.FC<SfxPlacementPadProps> = ({
                         onPreviewSfx(cue.sfxKey, cue.volume);
                       }}
                       style={{ left: `${pct}%`, top: `${laneTop}px` }}
-                      title={`${cue.sfxKey} @ ${formatTimePrecise(cue.timestamp)} — Drag left/right`}
+                      title={`${cue.sfxKey} @ ${formatTimePrecise(cue.timestamp)}`}
                       className={`absolute -translate-x-1/2 h-4 px-1 rounded flex items-center gap-0.5 text-[9px] font-mono transition-shadow cursor-grab active:cursor-grabbing whitespace-nowrap ${
                         isSelected
                           ? 'z-30 bg-amber-500 text-slate-950 font-semibold ring-2 ring-white shadow-lg'
@@ -299,7 +306,6 @@ export const SfxPlacementPad: React.FC<SfxPlacementPadProps> = ({
                 })}
               </div>
 
-              {/* Synced Playhead */}
               <div
                 style={{ left: `${playheadPct}%` }}
                 className="absolute top-0 bottom-0 w-0.5 bg-indigo-400 pointer-events-none z-40"
@@ -309,7 +315,6 @@ export const SfxPlacementPad: React.FC<SfxPlacementPadProps> = ({
             </div>
           </div>
 
-          {/* Selected Cue Inspector */}
           {selectedCue && (
             <div className="px-3 py-2.5 border-b border-[#22293A] bg-[#141925] space-y-2">
               <div className="flex items-center justify-between gap-2">
@@ -334,7 +339,6 @@ export const SfxPlacementPad: React.FC<SfxPlacementPadProps> = ({
                     type="button"
                     onClick={() => onDeleteCue(selectedCue.id)}
                     data-testid="delete-sfx-cue-btn"
-                    title="Delete this SFX cue"
                     className="inline-flex items-center gap-1 rounded border border-rose-500/40 bg-rose-500/15 hover:bg-rose-500/25 px-2 py-1 text-[11px] text-rose-300 cursor-pointer"
                   >
                     <Trash2 className="w-3 h-3" />
@@ -389,7 +393,6 @@ export const SfxPlacementPad: React.FC<SfxPlacementPadProps> = ({
             </div>
           )}
 
-          {/* Cue List Table */}
           <div className="flex-1 overflow-y-auto divide-y divide-[#1C2232]">
             {sfxCues.length === 0 ? (
               <div className="p-6 text-center text-xs text-slate-400">
@@ -431,7 +434,6 @@ export const SfxPlacementPad: React.FC<SfxPlacementPadProps> = ({
                         e.stopPropagation();
                         onPreviewSfx(cue.sfxKey, cue.volume);
                       }}
-                      title="Preview sound"
                       className="p-1 text-slate-400 hover:text-white cursor-pointer"
                     >
                       <Play className="w-3 h-3" />
@@ -442,7 +444,6 @@ export const SfxPlacementPad: React.FC<SfxPlacementPadProps> = ({
                         e.stopPropagation();
                         onDeleteCue(cue.id);
                       }}
-                      title="Delete marker"
                       className="p-1 text-slate-500 hover:text-rose-400 cursor-pointer"
                     >
                       <Trash2 className="w-3 h-3" />
@@ -455,13 +456,357 @@ export const SfxPlacementPad: React.FC<SfxPlacementPadProps> = ({
         </div>
       )}
 
-      {/* Tab 2: Script & Explicit Auto-Tags */}
+      {/* Tab 2: Scene & Media Inspector */}
+      {activeTab === 'scene' && (
+        <div className="flex-1 overflow-y-auto p-3 space-y-3 text-xs">
+          {/* Scene Switcher Selector */}
+          <div className="space-y-1">
+            <label className="text-[11px] font-medium text-slate-300">Select Scene to Inspect</label>
+            <div className="flex flex-wrap gap-1">
+              {scenes.map((sc, idx) => (
+                <button
+                  key={sc.id}
+                  type="button"
+                  onClick={() => setSelectedInspectorSceneIdx(idx)}
+                  className={`px-2.5 py-1 rounded font-mono text-[11px] transition cursor-pointer ${
+                    selectedInspectorSceneIdx === idx
+                      ? 'bg-indigo-600 text-white font-bold'
+                      : 'bg-[#181D29] text-slate-300 hover:bg-[#202738] border border-[#283146]'
+                  }`}
+                >
+                  S{idx + 1}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {currentSceneInspector && (
+            <div className="space-y-3 rounded-lg border border-[#252D40] bg-[#141925] p-3">
+              <div className="flex items-center justify-between pb-2 border-b border-[#22293A]">
+                <div>
+                  <div className="font-semibold text-white">
+                    Scene {selectedInspectorSceneIdx + 1}: {currentSceneInspector.title}
+                  </div>
+                  <div className="text-[11px] font-mono text-slate-400">
+                    {formatTime(currentSceneInspector.start)} → {formatTime(currentSceneInspector.end)} (Dur: {(currentSceneInspector.end - currentSceneInspector.start).toFixed(2)}s)
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onResetSceneOverrides(selectedInspectorSceneIdx)}
+                  className="inline-flex items-center gap-1 text-[11px] text-indigo-400 hover:text-indigo-300 cursor-pointer"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  Reset Overrides
+                </button>
+              </div>
+
+              {/* Title & Script Text Overrides */}
+              <div className="space-y-2">
+                <div className="flex items-center gap-1 text-[11px] font-medium text-slate-300">
+                  <Type className="w-3.5 h-3.5 text-sky-400" />
+                  Scene Title &amp; Script Overrides
+                </div>
+                <input
+                  type="text"
+                  placeholder="Custom scene title..."
+                  value={currentSceneInspector.overrides?.customTitle || ''}
+                  onChange={(e) =>
+                    onUpdateSceneOverride(selectedInspectorSceneIdx, { customTitle: e.target.value })
+                  }
+                  className="w-full rounded border border-[#283146] bg-[#0D1119] px-2 py-1 text-xs text-slate-200 outline-none"
+                />
+                <textarea
+                  rows={2}
+                  placeholder="Custom scene script text / captions..."
+                  value={currentSceneInspector.overrides?.customScriptText || ''}
+                  onChange={(e) =>
+                    onUpdateSceneOverride(selectedInspectorSceneIdx, { customScriptText: e.target.value })
+                  }
+                  className="w-full rounded border border-[#283146] bg-[#0D1119] p-2 text-xs text-slate-200 outline-none resize-none"
+                />
+              </div>
+
+              {/* Caption Settings */}
+              <div className="space-y-2 pt-1 border-t border-[#22293A]">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-medium text-slate-300">Kinetic Captions</span>
+                  <label className="relative inline-flex items-center cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={currentSceneInspector.overrides?.kineticCaptionsEnabled !== false}
+                      onChange={(e) =>
+                        onUpdateSceneOverride(selectedInspectorSceneIdx, {
+                          kineticCaptionsEnabled: e.target.checked,
+                        })
+                      }
+                      className="sr-only peer"
+                    />
+                    <div className="w-7 h-4 bg-[#283146] peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-3 after:w-3 after:transition-all peer-checked:bg-indigo-600"></div>
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="text-[10px] text-slate-400">Position</label>
+                    <select
+                      value={currentSceneInspector.overrides?.captionPosition || 'bottom'}
+                      onChange={(e) =>
+                        onUpdateSceneOverride(selectedInspectorSceneIdx, {
+                          captionPosition: e.target.value as 'top' | 'center' | 'bottom',
+                        })
+                      }
+                      className="w-full mt-1 rounded border border-[#283146] bg-[#0D1119] px-2 py-1 text-xs text-slate-200 outline-none"
+                    >
+                      <option value="top">Top</option>
+                      <option value="center">Center</option>
+                      <option value="bottom">Bottom</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-[10px] text-slate-400">Font Size ({currentSceneInspector.overrides?.captionFontSize || 40}px)</label>
+                    <input
+                      type="range"
+                      min={28}
+                      max={64}
+                      step={2}
+                      value={currentSceneInspector.overrides?.captionFontSize || 40}
+                      onChange={(e) =>
+                        onUpdateSceneOverride(selectedInspectorSceneIdx, {
+                          captionFontSize: parseInt(e.target.value, 10),
+                        })
+                      }
+                      className="w-full mt-2 accent-indigo-500 cursor-pointer"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Per-Scene Motion Speed & Color Tint */}
+              <div className="space-y-2 pt-1 border-t border-[#22293A]">
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="text-[10px] text-slate-400">Motion Speed ({currentSceneInspector.overrides?.motionSpeed ?? 1.0}×</label>
+                    <select
+                      value={currentSceneInspector.overrides?.motionSpeed ?? 1.0}
+                      onChange={(e) =>
+                        onUpdateSceneOverride(selectedInspectorSceneIdx, {
+                          motionSpeed: parseFloat(e.target.value),
+                        })
+                      }
+                      className="w-full mt-1 rounded border border-[#283146] bg-[#0D1119] px-2 py-1 text-xs text-slate-200 outline-none font-mono"
+                    >
+                      <option value={0.5}>0.5×</option>
+                      <option value={0.75}>0.75×</option>
+                      <option value={1}>1.0×</option>
+                      <option value={1.25}>1.25×</option>
+                      <option value={1.5}>1.5×</option>
+                      <option value={2}>2.0×</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-[10px] text-slate-400">Color Tint Override</label>
+                    <div className="flex items-center gap-1.5 mt-1">
+                      <input
+                        type="color"
+                        value={currentSceneInspector.overrides?.colorTint || '#090B1A'}
+                        onChange={(e) =>
+                          onUpdateSceneOverride(selectedInspectorSceneIdx, {
+                            colorTint: e.target.value,
+                          })
+                        }
+                        className="w-7 h-7 rounded border border-[#283146] bg-transparent cursor-pointer"
+                      />
+                      <input
+                        type="text"
+                        placeholder="#hex"
+                        value={currentSceneInspector.overrides?.colorTint || ''}
+                        onChange={(e) =>
+                          onUpdateSceneOverride(selectedInspectorSceneIdx, {
+                            colorTint: e.target.value,
+                          })
+                        }
+                        className="flex-1 rounded border border-[#283146] bg-[#0D1119] px-2 py-1 text-xs font-mono text-slate-200 outline-none"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Per-Scene Media / Screenshot Overlay Slot */}
+              <div className="space-y-2.5 pt-1 border-t border-[#22293A]">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-1 text-[11px] font-medium text-slate-300">
+                    <ImageIcon className="w-3.5 h-3.5 text-emerald-400" />
+                    Scene Image / Screenshot Overlay Slot
+                  </div>
+                  {currentSceneInspector.overrides?.media?.blobKey && (
+                    <button
+                      type="button"
+                      onClick={() => onRemoveSceneMedia(selectedInspectorSceneIdx)}
+                      className="text-[11px] text-rose-400 hover:text-rose-300 cursor-pointer"
+                    >
+                      Remove Media
+                    </button>
+                  )}
+                </div>
+
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/gif"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const f = e.target.files?.[0];
+                    if (f) {
+                      await onUploadSceneMedia(selectedInspectorSceneIdx, f);
+                      if (fileInputRef.current) fileInputRef.current.value = '';
+                    }
+                  }}
+                />
+
+                {!currentSceneInspector.overrides?.media?.blobKey ? (
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="w-full rounded-lg border border-dashed border-[#2E3850] bg-[#0D1119] hover:bg-[#161C28] p-4 text-center space-y-1.5 cursor-pointer transition"
+                  >
+                    <Upload className="w-5 h-5 text-emerald-400 mx-auto" />
+                    <div className="text-xs font-medium text-slate-200">Upload Image / Screenshot</div>
+                    <p className="text-[10px] text-slate-400">PNG, JPG, WebP attached to Scene {selectedInspectorSceneIdx + 1}</p>
+                  </button>
+                ) : (
+                  <div className="space-y-2 rounded border border-[#283146] bg-[#0D1119] p-2.5">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="font-medium text-emerald-400 truncate">
+                        {currentSceneInspector.overrides.media.filename || 'Attached image'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
+                        className="text-indigo-400 hover:text-indigo-300 text-[10px]"
+                      >
+                        Replace
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="text-[10px] text-slate-400">Fit Mode</label>
+                        <select
+                          value={currentSceneInspector.overrides.media.fitMode || 'fullscreen'}
+                          onChange={(e) =>
+                            onUpdateSceneOverride(selectedInspectorSceneIdx, {
+                              media: {
+                                ...currentSceneInspector.overrides?.media,
+                                fitMode: e.target.value as 'fullscreen' | 'pip' | 'split',
+                              },
+                            })
+                          }
+                          className="w-full mt-1 rounded border border-[#283146] bg-[#141925] px-2 py-1 text-xs text-slate-200 outline-none"
+                        >
+                          <option value="fullscreen">Fullscreen</option>
+                          <option value="pip">PiP Card</option>
+                          <option value="split">Split Screen</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="text-[10px] text-slate-400">Animation Style</label>
+                        <select
+                          value={currentSceneInspector.overrides.media.animationStyle || 'fade'}
+                          onChange={(e) =>
+                            onUpdateSceneOverride(selectedInspectorSceneIdx, {
+                              media: {
+                                ...currentSceneInspector.overrides?.media,
+                                animationStyle: e.target.value as 'bounce' | 'slide' | 'fade' | 'zoom',
+                              },
+                            })
+                          }
+                          className="w-full mt-1 rounded border border-[#283146] bg-[#141925] px-2 py-1 text-xs text-slate-200 outline-none"
+                        >
+                          <option value="fade">Fade In</option>
+                          <option value="zoom">Zoom In</option>
+                          <option value="bounce">Bounce</option>
+                          <option value="slide">Slide In</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2">
+                      <div>
+                        <label className="text-[10px] text-slate-400">Scale ({currentSceneInspector.overrides.media.scale ?? 1.0}×</label>
+                        <input
+                          type="number"
+                          step={0.1}
+                          min={0.5}
+                          max={2.0}
+                          value={currentSceneInspector.overrides.media.scale ?? 1.0}
+                          onChange={(e) =>
+                            onUpdateSceneOverride(selectedInspectorSceneIdx, {
+                              media: {
+                                ...currentSceneInspector.overrides?.media,
+                                scale: parseFloat(e.target.value) || 1.0,
+                              },
+                            })
+                          }
+                          className="w-full mt-1 rounded border border-[#283146] bg-[#141925] px-2 py-1 text-xs font-mono text-slate-200"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] text-slate-400">X Offset</label>
+                        <input
+                          type="number"
+                          step={10}
+                          min={-500}
+                          max={500}
+                          value={currentSceneInspector.overrides.media.xOffset ?? 0}
+                          onChange={(e) =>
+                            onUpdateSceneOverride(selectedInspectorSceneIdx, {
+                              media: {
+                                ...currentSceneInspector.overrides?.media,
+                                xOffset: parseFloat(e.target.value) || 0,
+                              },
+                            })
+                          }
+                          className="w-full mt-1 rounded border border-[#283146] bg-[#141925] px-2 py-1 text-xs font-mono text-slate-200"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] text-slate-400">Opacity</label>
+                        <input
+                          type="number"
+                          step={0.1}
+                          min={0.1}
+                          max={1.0}
+                          value={currentSceneInspector.overrides.media.opacity ?? 1.0}
+                          onChange={(e) =>
+                            onUpdateSceneOverride(selectedInspectorSceneIdx, {
+                              media: {
+                                ...currentSceneInspector.overrides?.media,
+                                opacity: parseFloat(e.target.value) || 1.0,
+                              },
+                            })
+                          }
+                          className="w-full mt-1 rounded border border-[#283146] bg-[#141925] px-2 py-1 text-xs font-mono text-slate-200"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Tab 3: Script & Explicit Auto-Tags */}
       {activeTab === 'script' && (
         <div className="flex-1 flex flex-col p-3 gap-2.5 overflow-hidden">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-1.5 text-xs font-medium text-slate-200">
               <FileText className="w-3.5 h-3.5 text-sky-400" />
-              Timestamped Script & SFX Tags
+              Timestamped Script &amp; SFX Tags
             </div>
             <button
               type="button"
@@ -473,8 +818,7 @@ export const SfxPlacementPad: React.FC<SfxPlacementPadProps> = ({
             </button>
           </div>
           <p className="text-[11px] text-slate-400 leading-relaxed">
-            Edit timestamps or add <span className="font-mono text-slate-300">[SFX: Whoosh]</span>{' '}
-            hints, then click Re-Map SFX to regenerate scene timings and cues automatically.
+            Edit timestamps or add <span className="font-mono text-slate-300">[SFX: Whoosh]</span> hints, then click Re-Map SFX.
           </p>
           <textarea
             value={scriptDraft}
@@ -485,7 +829,7 @@ export const SfxPlacementPad: React.FC<SfxPlacementPadProps> = ({
         </div>
       )}
 
-      {/* Tab 3: Recorded 720p60 Outputs + Single-File HTML Export */}
+      {/* Tab 4: Recorded 720p60 Outputs + Single-File HTML Export */}
       {activeTab === 'outputs' && (
         <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
           <div className="rounded-lg border border-indigo-500/30 bg-[#141925] p-3 flex items-center justify-between gap-3">
@@ -511,8 +855,7 @@ export const SfxPlacementPad: React.FC<SfxPlacementPadProps> = ({
               <Film className="w-6 h-6 text-slate-500 mx-auto" />
               <div className="text-xs font-medium text-slate-300">No 720p 60fps captures yet</div>
               <p className="text-[11px] text-slate-400">
-                Click <strong className="text-white">Record 720p60</strong> in the top bar to render
-                the 9:16 canvas + Voiceover + SFX into a downloadable video file.
+                Click <strong className="text-white">Record 720p60</strong> in the top bar to render the canvas + audio.
               </p>
             </div>
           ) : (
@@ -525,8 +868,7 @@ export const SfxPlacementPad: React.FC<SfxPlacementPadProps> = ({
                   <div className="min-w-0">
                     <div className="text-xs font-semibold text-white truncate">{out.filename}</div>
                     <div className="text-[11px] font-mono text-slate-400 tabular-nums">
-                      {out.width}×{out.height} · {out.fps}fps · {formatTime(out.duration, true)} ·{' '}
-                      {(out.sizeBytes / (1024 * 1024)).toFixed(2)} MB
+                      {out.width}×{out.height} · {out.fps}fps · {formatTime(out.duration, true)} · {(out.sizeBytes / (1024 * 1024)).toFixed(2)} MB
                     </div>
                   </div>
                 </div>
@@ -538,18 +880,6 @@ export const SfxPlacementPad: React.FC<SfxPlacementPadProps> = ({
                   >
                     <Download className="w-3 h-3" />
                     Download
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onUploadOutputToDrive(out)}
-                    className="inline-flex items-center gap-1.5 rounded border border-[#2E3850] bg-[#1A2132] hover:bg-[#232C42] px-2.5 py-1 text-[11px] text-slate-200 cursor-pointer"
-                  >
-                    <CloudUpload className="w-3 h-3 text-sky-400" />
-                    {out.driveFileId
-                      ? 'Saved to Drive'
-                      : driveConnected
-                        ? 'Save to Drive'
-                        : 'Connect Drive'}
                   </button>
                 </div>
               </div>

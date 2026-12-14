@@ -2,13 +2,12 @@ import React from 'react';
 import {
   ArrowRight,
   Clapperboard,
-  Cloud,
   FolderKanban,
   HardDrive,
   UserCircle2,
   Wrench,
 } from 'lucide-react';
-import type { DriveSyncConfig, VideoProject, WorkspaceTab } from '../types/studio';
+import type { VideoProject, WorkspaceTab } from '../types/studio';
 import { formatEnglishDuration } from '../utils/banglaFormat';
 
 interface HomeViewProps {
@@ -16,10 +15,7 @@ interface HomeViewProps {
   projectCount: number;
   totalSfxCount: number;
   referenceVideoCount: number;
-  driveConnected: boolean;
-  driveConfig: DriveSyncConfig;
   onNavigateTab: (tab: WorkspaceTab) => void;
-  onOpenIntegrations: () => void;
 }
 
 export const HomeView: React.FC<HomeViewProps> = ({
@@ -27,10 +23,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   projectCount,
   totalSfxCount,
   referenceVideoCount,
-  driveConnected,
-  driveConfig,
   onNavigateTab,
-  onOpenIntegrations,
 }) => {
   return (
     <div className="flex-1 overflow-y-auto bg-[#F7F9FB] text-slate-900">
@@ -48,7 +41,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
                 Voiceover sync, timestamped scripts, custom SFX folders, and 1080×1920
                 vertical HTML5 canvas editing—all organized in one reusable workspace.
-                Projects auto-save in browser storage and optionally sync to Google Drive.
+                Projects, edits, and audio assets auto-save directly in your browser.
               </p>
 
               <div className="pt-2 flex flex-wrap items-center gap-3">
@@ -98,10 +91,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 </span>
                 <button
                   type="button"
-                  onClick={onOpenIntegrations}
+                  onClick={() => onNavigateTab('profile')}
                   className="text-emerald-700 hover:text-emerald-800 font-medium cursor-pointer"
                 >
-                  {driveConnected ? 'Drive Connected' : 'Drive Setup'}
+                  Storage Info
                 </button>
               </div>
             </div>
@@ -187,37 +180,35 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   Profile &amp; Storage
                 </div>
                 <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-                  Editable editor profile, optional Gemini API key, and Cloud Backup &amp; Sync.
+                  Editable editor profile, storage overview, and local JSON backup.
                 </p>
               </div>
             </button>
           </div>
         </section>
 
-        {/* Cloud & Storage Snapshot */}
+        {/* Local Storage Snapshot */}
         <section className="rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-start gap-3.5">
             <div className="w-10 h-10 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center shrink-0">
-              <Cloud className="w-5 h-5" />
+              <HardDrive className="w-5 h-5" />
             </div>
             <div>
               <div className="font-display font-semibold text-sm text-slate-900">
-                Cloud Sync &amp; Storage Status
+                Browser Storage &amp; Local Backup Status
               </div>
               <div className="text-xs text-slate-600 mt-0.5">
-                {driveConnected
-                  ? `Google Drive connected · Folder: ${driveConfig.folderName}`
-                  : 'Browser local storage active · Connect Google Drive or export a .json backup anytime.'}
+                IndexedDB &amp; localStorage active · Export or import a full .json studio snapshot anytime.
               </div>
             </div>
           </div>
 
           <button
             type="button"
-            onClick={onOpenIntegrations}
+            onClick={() => onNavigateTab('profile')}
             className="shrink-0 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 px-4 py-2.5 text-xs font-semibold text-slate-800 cursor-pointer whitespace-nowrap"
           >
-            {driveConnected ? 'Manage Settings' : 'Connect Drive'}
+            Profile &amp; Backups
           </button>
         </section>
       </div>

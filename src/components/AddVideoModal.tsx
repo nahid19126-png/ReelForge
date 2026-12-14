@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Cpu, FileAudio, Loader2, Sparkles, X } from 'lucide-react';
 import type { SfxCatalogItem } from '../types/studio';
-import { getStoredGeminiApiKey } from '../utils/aiVideoGenerator';
 import { parseTimestampedScriptAndMapSfx } from '../utils/scriptSfxMapper';
 import { formatTimePrecise } from '../utils/timelineMath';
 
@@ -17,7 +16,6 @@ interface AddVideoModalProps {
     voiceoverFile: File | null;
     detectedDuration?: number;
   }) => Promise<void> | void;
-  onOpenGeminiSettings?: () => void;
 }
 
 const SAMPLE_SCRIPT = `[0:00 - 0:06] Dream Awareness: Stop waiting for the perfect day — take control! #00F5D4 #7B2CBF #FF2A85
@@ -31,7 +29,6 @@ export const AddVideoModal: React.FC<AddVideoModalProps> = ({
   nextOrderNumber,
   onClose,
   onCreateVideo,
-  onOpenGeminiSettings,
 }) => {
   const [title, setTitle] = useState(`Motion Reel #${nextOrderNumber}`);
   const [prompt, setPrompt] = useState(
@@ -41,8 +38,6 @@ export const AddVideoModal: React.FC<AddVideoModalProps> = ({
   const [voiceoverFile, setVoiceoverFile] = useState<File | null>(null);
   const [detectedDuration, setDetectedDuration] = useState<number | undefined>(undefined);
   const [generating, setGenerating] = useState(false);
-
-  const hasGeminiKey = Boolean(getStoredGeminiApiKey());
 
   const preview = useMemo(
     () =>
@@ -119,31 +114,11 @@ export const AddVideoModal: React.FC<AddVideoModalProps> = ({
         <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-5 grid grid-cols-1 md:grid-cols-12 gap-4">
           <div className="md:col-span-7 space-y-3.5">
             {/* Engine Status Banner */}
-            <div className="rounded-lg border border-[#242C3F] bg-[#0B0E14] px-3 py-2 flex items-center justify-between gap-2 text-xs">
-              <div className="flex items-center gap-2 min-w-0">
-                <Cpu
-                  className={`w-4 h-4 shrink-0 ${
-                    hasGeminiKey ? 'text-emerald-400' : 'text-indigo-400'
-                  }`}
-                />
-                <span className="text-slate-200 truncate">
-                  {hasGeminiKey
-                    ? 'Gemini 2.5 Flash AI Mode Ready'
-                    : 'Built-In Rule-Based Motion Engine Active'}
-                </span>
-              </div>
-              {onOpenGeminiSettings && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onOpenGeminiSettings();
-                  }}
-                  className="text-[11px] font-medium text-indigo-400 hover:text-indigo-300 whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  {hasGeminiKey ? 'Manage API Key' : 'Add Gemini Key'}
-                </button>
-              )}
+            <div className="rounded-lg border border-[#242C3F] bg-[#0B0E14] px-3 py-2 flex items-center gap-2 text-xs">
+              <Cpu className="w-4 h-4 shrink-0 text-indigo-400" />
+              <span className="text-slate-200 truncate">
+                Built-In Rule-Based Motion Engine Active
+              </span>
             </div>
 
             <div>
@@ -271,11 +246,7 @@ export const AddVideoModal: React.FC<AddVideoModalProps> = ({
               className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 px-4 py-2 text-xs font-semibold text-white cursor-pointer disabled:opacity-60"
             >
               {generating && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-              {generating
-                ? 'Generating Scenes…'
-                : hasGeminiKey
-                  ? 'Generate with Gemini AI'
-                  : 'Generate & Open in Studio'}
+              {generating ? 'Generating Scenes…' : 'Generate & Open in Studio'}
             </button>
           </div>
         </form>

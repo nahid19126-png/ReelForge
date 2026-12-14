@@ -1,7 +1,5 @@
 import type {
-  AntigravityConfig,
   CustomFolder,
-  DriveSyncConfig,
   EditorProfileMeta,
   SfxCatalogItem,
   VideoProject,
@@ -117,22 +115,6 @@ export async function saveCustomCatalog(items: SfxCatalogItem[]): Promise<void> 
 
 export async function loadCustomCatalog(): Promise<SfxCatalogItem[] | null> {
   return getMeta<SfxCatalogItem[]>('customSfxCatalog');
-}
-
-export async function saveDriveConfig(config: DriveSyncConfig): Promise<void> {
-  await putMeta('driveConfig', config);
-}
-
-export async function loadDriveConfig(): Promise<DriveSyncConfig | null> {
-  return getMeta<DriveSyncConfig>('driveConfig');
-}
-
-export async function saveAntigravityConfig(config: AntigravityConfig): Promise<void> {
-  await putMeta('antigravityConfig', config);
-}
-
-export async function loadAntigravityConfig(): Promise<AntigravityConfig | null> {
-  return getMeta<AntigravityConfig>('antigravityConfig');
 }
 
 export async function saveCustomFolders(folders: CustomFolder[]): Promise<void> {

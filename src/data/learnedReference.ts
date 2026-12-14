@@ -824,3 +824,10 @@ export function loadReferenceHtmlBundle(): Promise<ParsedReferenceHtml> {
   }
   return cachedHtmlBundlePromise;
 }
+
+export {
+  createInitialPinterestProject,
+  PINTEREST_VOICEOVER_FILENAME,
+  PINTEREST_VOICEOVER_URL,
+} from './pinterestProject';
+

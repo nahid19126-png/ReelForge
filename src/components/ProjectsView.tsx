@@ -1,7 +1,6 @@
 import React from 'react';
 import {
   Clapperboard,
-  CloudUpload,
   FolderOpen,
   Layers,
   Plus,
@@ -13,21 +12,17 @@ import { formatEnglishDuration } from '../utils/banglaFormat';
 interface ProjectsViewProps {
   projects: VideoProject[];
   activeProjectId: string;
-  driveConnected: boolean;
   onOpenProjectInStudio: (projectId: string) => void;
   onInspectProjectAssets: (projectId: string) => void;
   onOpenAddVideo: () => void;
-  onSyncProjectToDrive: (project: VideoProject) => void;
 }
 
 export const ProjectsView: React.FC<ProjectsViewProps> = ({
   projects,
   activeProjectId,
-  driveConnected,
   onOpenProjectInStudio,
   onInspectProjectAssets,
   onOpenAddVideo,
-  onSyncProjectToDrive,
 }) => {
   return (
     <div className="flex-1 overflow-y-auto bg-[#F7F9FB] text-slate-900">
@@ -132,16 +127,6 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                   >
                     <Layers className="w-3.5 h-3.5" />
                     Script &amp; Assets
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => onSyncProjectToDrive(proj)}
-                    title={driveConnected ? 'Sync to Google Drive' : 'Connect Google Drive'}
-                    className="ml-auto inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-medium px-3 py-2 text-xs transition cursor-pointer whitespace-nowrap"
-                  >
-                    <CloudUpload className="w-3.5 h-3.5 text-sky-600" />
-                    Sync Drive
                   </button>
                 </div>
               </article>

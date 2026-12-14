@@ -1,7 +1,6 @@
 import React from 'react';
 import {
   Clapperboard,
-  Cloud,
   FolderKanban,
   Home,
   UserCircle2,
@@ -12,8 +11,6 @@ import type { WorkspaceTab } from '../types/studio';
 interface WorkspaceNavProps {
   activeTab: WorkspaceTab;
   onSelectTab: (tab: WorkspaceTab) => void;
-  driveConnected: boolean;
-  onOpenDriveSettings: () => void;
   projectCount: number;
 }
 
@@ -32,8 +29,6 @@ const NAV_ITEMS: Array<{
 export const WorkspaceNav: React.FC<WorkspaceNavProps> = ({
   activeTab,
   onSelectTab,
-  driveConnected,
-  onOpenDriveSettings,
 }) => {
   const isDarkStudio = activeTab === 'content';
 
@@ -106,31 +101,6 @@ export const WorkspaceNav: React.FC<WorkspaceNavProps> = ({
               );
             })}
           </nav>
-        </div>
-
-        <div
-          className={`p-3 border-t ${
-            isDarkStudio ? 'border-[#22293A]' : 'border-slate-200/80'
-          }`}
-        >
-          <button
-            type="button"
-            onClick={onOpenDriveSettings}
-            className={`w-full min-h-[44px] flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium transition cursor-pointer ${
-              isDarkStudio
-                ? 'bg-[#151B28] hover:bg-[#1C2436] text-slate-200'
-                : 'bg-slate-50 hover:bg-slate-100 text-slate-700'
-            }`}
-          >
-            <Cloud
-              className={`w-4 h-4 shrink-0 ${
-                driveConnected ? 'text-emerald-500' : 'text-sky-500'
-              }`}
-            />
-            <span className="truncate">
-              {driveConnected ? 'Drive Connected' : 'Cloud Drive Setup'}
-            </span>
-          </button>
         </div>
       </aside>
 

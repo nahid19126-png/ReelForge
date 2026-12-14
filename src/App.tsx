@@ -1,8 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { User } from 'firebase/auth';
 import {
-  Cloud,
-  Cpu,
   Disc,
   FolderTree,
   Plus,
@@ -13,7 +10,6 @@ import { AddVideoModal } from './components/AddVideoModal';
 import { AudioMixerBar } from './components/AudioMixerBar';
 import { FileManagerSidebar } from './components/FileManagerSidebar';
 import { HomeView } from './components/HomeView';
-import { IntegrationsModal } from './components/IntegrationsModal';
 import { ProfileView } from './components/ProfileView';
 import { ProjectsView } from './components/ProjectsView';
 import { ReferenceViewerModal } from './components/ReferenceViewerModal';
@@ -23,6 +19,7 @@ import { ToolsView } from './components/ToolsView';
 import { WorkspaceNav } from './components/WorkspaceNav';
 import {
   createInitialLucidDreamProject,
+  createInitialPinterestProject,
   createInitialTawbaProject,
   LEARNED_SFX_CATALOG,
   loadReferenceHtmlBundle,
@@ -39,48 +36,30 @@ import {
   type ActiveRecordingSession,
 } from './engine/videoRecorder';
 import type {
-  AntigravityConfig,
   AudioMixState,
   BgMode,
   CustomFolder,
-  DriveSyncConfig,
   EditorProfileMeta,
   FolderColorTone,
   RecordedOutput,
   ReferenceVideoAsset,
+  SceneOverrideSettings,
   SfxCatalogItem,
   SfxCue,
   VideoProject,
   WorkspaceTab,
 } from './types/studio';
 import {
-  clearCachedDriveToken,
-  DriveApiError,
-  ensureDriveFolder,
-  initGoogleAuth,
-  listDriveAppFolders,
-  signInWithGoogleDrive,
-  signOutGoogleDrive,
-  syncProjectFolderToDrive,
-  testAntigravityEndpoint,
-  uploadMultipartToDrive,
-  type DriveFolderItem,
-} from './utils/googleDriveSync';
-import {
   loadActiveProjectId,
-  loadAntigravityConfig,
   loadBlobAsset,
   loadCustomCatalog,
   loadCustomFolders,
-  loadDriveConfig,
   loadProfileMeta,
   loadProjects,
   saveActiveProjectId,
-  saveAntigravityConfig,
   saveBlobAsset,
   saveCustomCatalog,
   saveCustomFolders,
-  saveDriveConfig,
   saveProfileMeta,
   saveProjects,
 } from './utils/indexedDbStorage';
@@ -93,27 +72,6 @@ import {
   slugifyFolderName,
   updateSceneBoundary,
 } from './utils/timelineMath';
-
-const DEFAULT_DRIVE_CONFIG: DriveSyncConfig = {
-  folderName: 'ReelForge Studio Projects',
-  folderId: '',
-  clientIdOptional: '',
-  autoSaveProjectJson: true,
-  autoSaveRecordedVideo: true,
-  lastSyncedAt: null,
-  lastSyncStatus: 'idle',
-  lastSyncError: null,
-};
-
-const DEFAULT_AG_CONFIG: AntigravityConfig = {
-  enabled: false,
-  endpointUrl: '',
-  workspaceId: 'reelforge-studio',
-  apiToken: '',
-  status: 'disconnected',
-  lastCheckedAt: null,
-  lastMessage: null,
-};
 
 const DEFAULT_PROFILE_META: EditorProfileMeta = {
   displayName: 'Mohammad Nahid Mia',
@@ -140,6 +98,7 @@ export default function App() {
   const [projects, setProjects] = useState<VideoProject[]>(() => [
     createInitialTawbaProject(),
     createInitialLucidDreamProject(),
+    createInitialPinterestProject(),
   ]);
   const [activeProjectId, setActiveProjectId] = useState<string>('video-01-tawba-reel');
   const [customCatalog, setCustomCatalog] = useState<SfxCatalogItem[]>([]);
@@ -167,10 +126,8 @@ export default function App() {
 
   // UI Navigation / Modals
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
-  const [inspectorTab, setInspectorTab] = useState<'pad' | 'script' | 'outputs'>('pad');
+  const [inspectorTab, setInspectorTab] = useState<'pad' | 'script' | 'scene' | 'outputs'>('pad');
   const [addVideoOpen, setAddVideoOpen] = useState(false);
-  const [integrationsOpen, setIntegrationsOpen] = useState(false);
-  const [integrationsTab, setIntegrationsTab] = useState<'drive' | 'antigravity'>('drive');
   const [refViewerOpen, setRefViewerOpen] = useState(false);
   const [refViewerTab, setRefViewerTab] = useState<'html' | 'catalog' | 'video'>('catalog');
   const [selectedRefVideo, setSelectedRefVideo] = useState<ReferenceVideoAsset | null>(null);
@@ -179,20 +136,6 @@ export default function App() {
   const [isRecording, setIsRecording] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const recorderRef = useRef<ActiveRecordingSession | null>(null);
-
-  // Google Drive & Antigravity State
-  const [driveUser, setDriveUser] = useState<User | null>(null);
-  const [driveToken, setDriveToken] = useState<string | null>(null);
-  const [driveConfig, setDriveConfig] = useState<DriveSyncConfig>(DEFAULT_DRIVE_CONFIG);
-  const [driveFolders, setDriveFolders] = useState<DriveFolderItem[]>([]);
-  const [antigravityConfig, setAntigravityConfig] = useState<AntigravityConfig>(DEFAULT_AG_CONFIG);
-
-  // Confirmation Dialog for Drive Write/Sync (mandatory per workspace-integration)
-  const [confirmDialog, setConfirmDialog] = useState<{
-    title: string;
-    detail: string;
-    onConfirm: () => Promise<void>;
-  } | null>(null);
 
   const [toast, setToast] = useState<string | null>(null);
 
@@ -249,21 +192,121 @@ export default function App() {
     []
   );
 
+  const [sceneMediaImages, setSceneMediaImages] = useState<Map<string, HTMLImageElement>>(new Map());
+  const sceneMediaImagesRef = useRef(sceneMediaImages);
+  sceneMediaImagesRef.current = sceneMediaImages;
+
+  useEffect(() => {
+    let isMounted = true;
+    const map = new Map<string, HTMLImageElement>();
+    async function loadMediaBlobs() {
+      for (const sc of activeProject.scenes) {
+        const bk = sc.overrides?.media?.blobKey;
+        if (bk && !map.has(bk)) {
+          try {
+            const blob = await loadBlobAsset(bk);
+            if (blob && isMounted) {
+              const url = URL.createObjectURL(blob);
+              const img = new Image();
+              img.crossOrigin = 'anonymous';
+              await new Promise((resolve, reject) => {
+                img.onload = resolve;
+                img.onerror = reject;
+                img.src = url;
+              });
+              map.set(bk, img);
+            }
+          } catch {
+            // Ignore load errors
+          }
+        }
+      }
+      if (isMounted) {
+        setSceneMediaImages(map);
+      }
+    }
+    loadMediaBlobs();
+    return () => {
+      isMounted = false;
+    };
+  }, [activeProject]);
+
+  const handleUpdateSceneOverride = useCallback((sceneIndex: number, patch: Partial<SceneOverrideSettings>) => {
+    updateProject(activeProject.id, (p) => {
+      const nextScenes = p.scenes.map((sc, idx) => {
+        if (idx !== sceneIndex) return sc;
+        const currentOverrides = sc.overrides || {};
+        const nextOverrides: SceneOverrideSettings = {
+          ...currentOverrides,
+          ...patch,
+        };
+        if (patch.media) {
+          nextOverrides.media = {
+            ...currentOverrides.media,
+            ...patch.media,
+          };
+        }
+        return { ...sc, overrides: nextOverrides };
+      });
+      return { ...p, scenes: nextScenes };
+    });
+  }, [activeProject.id, updateProject]);
+
+  const handleUploadSceneMedia = useCallback(async (sceneIndex: number, file: File) => {
+    const blobKey = `scene-media-${Date.now()}-${file.name}`;
+    await saveBlobAsset(blobKey, file);
+    handleUpdateSceneOverride(sceneIndex, {
+      media: {
+        blobKey,
+        filename: file.name,
+        fitMode: 'fullscreen',
+        scale: 1.0,
+        xOffset: 0,
+        yOffset: 0,
+        opacity: 1.0,
+        animationStyle: 'fade',
+      },
+    });
+    notify(`Attached image "${file.name}" to Scene ${sceneIndex + 1}`);
+  }, [activeProject.id, handleUpdateSceneOverride, notify]);
+
+  const handleRemoveSceneMedia = useCallback((sceneIndex: number) => {
+    updateProject(activeProject.id, (p) => {
+      const nextScenes = p.scenes.map((sc, idx) => {
+        if (idx !== sceneIndex) return sc;
+        const nextOv = { ...(sc.overrides || {}) };
+        delete nextOv.media;
+        return { ...sc, overrides: nextOv };
+      });
+      return { ...p, scenes: nextScenes };
+    });
+    notify(`Removed media overlay from Scene ${sceneIndex + 1}`);
+  }, [activeProject.id, updateProject, notify]);
+
+  const handleResetSceneOverrides = useCallback((sceneIndex: number) => {
+    updateProject(activeProject.id, (p) => {
+      const nextScenes = p.scenes.map((sc, idx) => {
+        if (idx !== sceneIndex) return sc;
+        const nextOv = { ...(sc.overrides || {}) };
+        delete nextOv.customTitle;
+        delete nextOv.customScriptText;
+        delete nextOv.kineticCaptionsEnabled;
+        delete nextOv.captionPosition;
+        delete nextOv.captionFontSize;
+        delete nextOv.motionSpeed;
+        delete nextOv.colorTint;
+        delete nextOv.media;
+        return { ...sc, overrides: nextOv };
+      });
+      return { ...p, scenes: nextScenes };
+    });
+    notify(`Reset overrides for Scene ${sceneIndex + 1}`);
+  }, [activeProject.id, updateProject, notify]);
+
   // 1. Initialize AudioEngine, Load Reference HTML (VO + 17 SFX), and Hydrate IndexedDB
   useEffect(() => {
     const engine = new StudioAudioEngine();
     audioRef.current = engine;
-
-    const unsubscribeAuth = initGoogleAuth(
-      (user, token) => {
-        setDriveUser(user);
-        setDriveToken(token);
-      },
-      (user) => {
-        setDriveUser(user);
-        if (!user) setDriveToken(null);
-      }
-    );
 
     let alive = true;
     (async () => {
@@ -271,8 +314,6 @@ export default function App() {
         savedProjects,
         savedActiveId,
         savedCustomCat,
-        savedDrive,
-        savedAg,
         savedFolders,
         savedProfile,
         htmlBundle,
@@ -280,8 +321,6 @@ export default function App() {
         loadProjects(),
         loadActiveProjectId(),
         loadCustomCatalog(),
-        loadDriveConfig(),
-        loadAntigravityConfig(),
         loadCustomFolders(),
         loadProfileMeta(),
         loadReferenceHtmlBundle(),
@@ -323,6 +362,9 @@ export default function App() {
         if (!upgradedProjects.some((p) => p.id === 'video-02-lucid-dream')) {
           upgradedProjects.push(createInitialLucidDreamProject());
         }
+        if (!upgradedProjects.some((p) => p.id === 'video-03-pinterest-visual-idea-studio')) {
+          upgradedProjects.push(createInitialPinterestProject());
+        }
         setProjects(upgradedProjects);
         const targetId =
           savedActiveId && upgradedProjects.some((p) => p.id === savedActiveId)
@@ -331,8 +373,6 @@ export default function App() {
         setActiveProjectId(targetId);
       }
 
-      if (savedDrive) setDriveConfig(savedDrive);
-      if (savedAg) setAntigravityConfig(savedAg);
       if (savedFolders && savedFolders.length > 0) setCustomFolders(savedFolders);
       if (savedProfile) {
         const isLegacyUntranslatedDefault =
@@ -347,7 +387,6 @@ export default function App() {
 
     return () => {
       alive = false;
-      unsubscribeAuth();
       engine.pause();
     };
   }, []);
@@ -362,16 +401,6 @@ export default function App() {
     if (!hydrated) return;
     void saveActiveProjectId(activeProjectId);
   }, [activeProjectId, hydrated]);
-
-  useEffect(() => {
-    if (!hydrated) return;
-    void saveDriveConfig(driveConfig);
-  }, [driveConfig, hydrated]);
-
-  useEffect(() => {
-    if (!hydrated) return;
-    void saveAntigravityConfig(antigravityConfig);
-  }, [antigravityConfig, hydrated]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -495,8 +524,8 @@ export default function App() {
       !playing && !isRecording && currentTime === 0
         ? Math.min(1.9, Math.max(0.25, activeProject.duration * 0.08))
         : currentTime;
-    renderStageFrame(ctx, activeProject.scenes, renderTime, bgMode);
-  }, [activeTab, activeProject, currentTime, bgMode, playing, isRecording]);
+    renderStageFrame(ctx, activeProject.scenes, renderTime, bgMode, sceneMediaImages);
+  }, [activeTab, activeProject, currentTime, bgMode, playing, isRecording, sceneMediaImages]);
 
   // Master 60fps Animation + Audio Sync Loop (active only during playback or recording)
   useEffect(() => {
@@ -558,7 +587,7 @@ export default function App() {
             cv.height = targetH;
           }
           ctx.setTransform(targetW / STAGE_W, 0, 0, targetH / STAGE_H, 0, 0);
-          renderStageFrame(ctx, proj.scenes, timeRef.current, bgModeRef.current);
+          renderStageFrame(ctx, proj.scenes, timeRef.current, bgModeRef.current, sceneMediaImagesRef.current);
         }
       }
 
@@ -586,108 +615,6 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [fullscreenStage, handleTogglePlay]);
-
-  // Google Drive Upload / Sync Helpers (with explicit user confirmation)
-  const executeDriveProjectSync = useCallback(
-    async (proj: VideoProject) => {
-      if (!driveToken) {
-        setIntegrationsTab('drive');
-        setIntegrationsOpen(true);
-        notify('Sign in with Google first to sync to Google Drive.');
-        return;
-      }
-      setDriveConfig((c) => ({ ...c, lastSyncStatus: 'syncing', lastSyncError: null }));
-      try {
-        let rootId = driveConfig.folderId;
-        if (!rootId) {
-          const root = await ensureDriveFolder(driveToken, driveConfig.folderName);
-          rootId = root.id;
-          setDriveConfig((c) => ({ ...c, folderId: root.id, folderName: root.name }));
-        }
-        const voBlob =
-          proj.voiceoverSourceType === 'uploaded-blob'
-            ? await loadBlobAsset(`vo_${proj.id}`)
-            : null;
-        const { uploadedCount } = await syncProjectFolderToDrive(
-          driveToken,
-          rootId,
-          proj,
-          voBlob
-        );
-        setDriveConfig((c) => ({
-          ...c,
-          lastSyncStatus: 'synced',
-          lastSyncedAt: new Date().toISOString(),
-        }));
-        notify(`Synced ${uploadedCount} files from ${proj.folderName}/ to Google Drive.`);
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Drive sync failed.';
-        if (err instanceof DriveApiError && (err.kind === 'unauthorized' || err.kind === 'insufficient_scope')) {
-          clearCachedDriveToken();
-          setDriveToken(null);
-        }
-        setDriveConfig((c) => ({ ...c, lastSyncStatus: 'error', lastSyncError: msg }));
-        notify(msg);
-      }
-    },
-    [driveConfig.folderId, driveConfig.folderName, driveToken, notify]
-  );
-
-  const executeDriveVideoUpload = useCallback(
-    async (proj: VideoProject, output: RecordedOutput) => {
-      if (!driveToken) {
-        setIntegrationsTab('drive');
-        setIntegrationsOpen(true);
-        notify('Sign in with Google to save recorded videos to Drive.');
-        return;
-      }
-      const blob = await loadBlobAsset(`rec_${output.id}`);
-      if (!blob) {
-        notify('Recorded video file not found locally.');
-        return;
-      }
-      setDriveConfig((c) => ({ ...c, lastSyncStatus: 'syncing', lastSyncError: null }));
-      try {
-        let rootId = driveConfig.folderId;
-        if (!rootId) {
-          const root = await ensureDriveFolder(driveToken, driveConfig.folderName);
-          rootId = root.id;
-          setDriveConfig((c) => ({ ...c, folderId: root.id }));
-        }
-        const projFolder = await ensureDriveFolder(driveToken, proj.folderName, rootId);
-        const uploaded = await uploadMultipartToDrive(
-          driveToken,
-          projFolder.id,
-          output.filename,
-          blob,
-          output.mimeType
-        );
-        updateProject(proj.id, (p) => ({
-          ...p,
-          recordedOutputs: p.recordedOutputs.map((o) =>
-            o.id === output.id
-              ? { ...o, driveFileId: uploaded.id, driveSyncedAt: new Date().toISOString() }
-              : o
-          ),
-        }));
-        setDriveConfig((c) => ({
-          ...c,
-          lastSyncStatus: 'synced',
-          lastSyncedAt: new Date().toISOString(),
-        }));
-        notify(`Saved ${output.filename} to Google Drive.`);
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Video upload failed.';
-        if (err instanceof DriveApiError && (err.kind === 'unauthorized' || err.kind === 'insufficient_scope')) {
-          clearCachedDriveToken();
-          setDriveToken(null);
-        }
-        setDriveConfig((c) => ({ ...c, lastSyncStatus: 'error', lastSyncError: msg }));
-        notify(msg);
-      }
-    },
-    [driveConfig.folderId, driveConfig.folderName, driveToken, notify, updateProject]
-  );
 
   // 720p @ 60fps Recorder Trigger
   const handleToggleRecording = async () => {
@@ -743,16 +670,6 @@ export default function App() {
         setTimeout(() => URL.revokeObjectURL(url), 5000);
 
         notify(`720p 60fps export complete: ${filename}`);
-
-        if (driveToken && driveConfig.autoSaveRecordedVideo) {
-          setConfirmDialog({
-            title: 'Save Rendered 720p60 Video to Google Drive?',
-            detail: `Upload "${filename}" (${(blob.size / (1024 * 1024)).toFixed(2)} MB) to Google Drive folder "${driveConfig.folderName}/${proj.folderName}"?`,
-            onConfirm: async () => {
-              await executeDriveVideoUpload(proj, newOutput);
-            },
-          });
-        }
       },
       onError: (msg) => {
         setIsRecording(false);
@@ -769,7 +686,7 @@ export default function App() {
     }
   };
 
-  // Add New Video Handler (standalone Gemini AI + Built-In Rule-Based Engine!)
+  // Add New Video Handler (Built-In Rule-Based Engine)
   const handleCreateNewVideo = async (payload: {
     title: string;
     prompt: string;
@@ -814,10 +731,8 @@ export default function App() {
     setActiveProjectId(newId);
     setInspectorTab('pad');
     setActiveTab('content');
-    const engineLabel = parsed.engineMode === 'gemini' ? 'Gemini AI' : 'Rule-Based Engine';
     notify(
-      parsed.warning ||
-        `Created ${folderName}/ via ${engineLabel} (${parsed.scenes.length} scenes, ${parsed.sfxCues.length} SFX cues).`
+      `Created ${folderName}/ via Rule-Based Engine (${parsed.scenes.length} scenes, ${parsed.sfxCues.length} SFX cues).`
     );
   };
 
@@ -859,50 +774,6 @@ export default function App() {
       void saveCustomCatalog(next);
       setReadySfxCount(engine.getReadySfxCount());
       notify(`Added ${added.length} custom SFX file(s) to learned library.`);
-    }
-  };
-
-  const handleImportDriveSfxBlob = async (filename: string, blob: Blob) => {
-    const engine = audioRef.current;
-    if (!engine) return;
-    await saveBlobAsset(`sfx_${filename}`, blob);
-    const ok = await engine.loadCustomSfxBlob(filename, blob);
-    if (ok && !fullCatalog.some((c) => c.key === filename)) {
-      const next: SfxCatalogItem[] = [
-        ...customCatalog,
-        {
-          key: filename,
-          label: filename.replace(/\.[^.]+$/, ''),
-          category: 'accent',
-          description: 'Imported from Google Cloud Drive',
-          typicalUsage: 'Cloud Drive synced SFX cue',
-          defaultVolume: 0.85,
-          source: 'custom',
-        },
-      ];
-      setCustomCatalog(next);
-      void saveCustomCatalog(next);
-      setReadySfxCount(engine.getReadySfxCount());
-    }
-  };
-
-  const handleGoogleSignInAction = async (forceConsent = false) => {
-    const { user, accessToken } = await signInWithGoogleDrive(forceConsent);
-    setDriveUser(user);
-    setDriveToken(accessToken);
-    setDriveConfig((c) => ({ ...c, lastSyncStatus: 'idle', lastSyncError: null }));
-    try {
-      const folders = await listDriveAppFolders(accessToken);
-      setDriveFolders(folders);
-      notify(`Signed in to Google Drive as ${user.email || 'user'}.`);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Could not access Google Drive.';
-      if (err instanceof DriveApiError && err.kind === 'insufficient_scope') {
-        clearCachedDriveToken();
-        setDriveToken(null);
-      }
-      setDriveConfig((c) => ({ ...c, lastSyncStatus: 'error', lastSyncError: msg }));
-      notify(msg);
     }
   };
 
@@ -987,22 +858,6 @@ export default function App() {
     [notify]
   );
 
-  const handleSyncActiveProjectWithConfirm = useCallback(() => {
-    if (!driveToken) {
-      setIntegrationsTab('drive');
-      setIntegrationsOpen(true);
-      notify('Please sign in with Google first.');
-      return;
-    }
-    setConfirmDialog({
-      title: `Sync "${activeProject.folderName}" to Google Drive?`,
-      detail: `This will create or upload project-state.json, script-timestamps-sfx.txt, and voiceover audio inside "${driveConfig.folderName}/${activeProject.folderName}".`,
-      onConfirm: async () => {
-        await executeDriveProjectSync(activeProject);
-      },
-    });
-  }, [activeProject, driveConfig.folderName, driveToken, executeDriveProjectSync, notify]);
-
   const handleExportSingleHtml = useCallback(() => {
     const proj = activeProjectRef.current;
     const html = generateSingleHtmlExport({
@@ -1034,11 +889,6 @@ export default function App() {
       <WorkspaceNav
         activeTab={activeTab}
         onSelectTab={handleSwitchWorkspaceTab}
-        driveConnected={Boolean(driveToken)}
-        onOpenDriveSettings={() => {
-          setIntegrationsTab('drive');
-          setIntegrationsOpen(true);
-        }}
         projectCount={projects.length}
       />
 
@@ -1050,13 +900,7 @@ export default function App() {
             projectCount={projects.length}
             totalSfxCount={fullCatalog.length}
             referenceVideoCount={REFERENCE_VIDEOS.length}
-            driveConnected={Boolean(driveToken)}
-            driveConfig={driveConfig}
             onNavigateTab={handleSwitchWorkspaceTab}
-            onOpenIntegrations={() => {
-              setIntegrationsTab('drive');
-              setIntegrationsOpen(true);
-            }}
           />
         )}
 
@@ -1064,7 +908,6 @@ export default function App() {
           <ProjectsView
             projects={projects}
             activeProjectId={activeProject.id}
-            driveConnected={Boolean(driveToken)}
             onOpenProjectInStudio={(projId) => {
               handlePause();
               setActiveProjectId(projId);
@@ -1077,20 +920,6 @@ export default function App() {
               setActiveTab('content');
             }}
             onOpenAddVideo={() => setAddVideoOpen(true)}
-            onSyncProjectToDrive={(proj) => {
-              if (!driveToken) {
-                setIntegrationsTab('drive');
-                setIntegrationsOpen(true);
-                return;
-              }
-              setConfirmDialog({
-                title: `Sync "${proj.folderName}" to Google Drive?`,
-                detail: `This will create or upload project-state.json, script-timestamps-sfx.txt, and voiceover audio inside "${driveConfig.folderName}/${proj.folderName}".`,
-                onConfirm: async () => {
-                  await executeDriveProjectSync(proj);
-                },
-              });
-            }}
           />
         )}
 
@@ -1100,8 +929,6 @@ export default function App() {
             catalog={fullCatalog}
             readySfxCount={readySfxCount}
             customFolders={customFolders}
-            driveToken={driveToken}
-            driveConfig={driveConfig}
             onCreateFolder={handleCreateCustomFolder}
             onDeleteCustomFolder={(folderId) => {
               setCustomFolders((prev) => prev.filter((f) => f.id !== folderId));
@@ -1126,7 +953,6 @@ export default function App() {
               audioRef.current?.triggerSfx(key, vol ?? 0.85);
             }}
             onUploadLocalSfx={handleUploadCustomSfx}
-            onImportDriveSfxBlob={handleImportDriveSfxBlob}
             onOpenReferenceHtml={() => {
               setRefViewerTab('html');
               setRefViewerOpen(true);
@@ -1140,15 +966,8 @@ export default function App() {
               setRefViewerTab('video');
               setRefViewerOpen(true);
             }}
-            onOpenDriveSettings={() => {
-              setIntegrationsTab('drive');
-              setIntegrationsOpen(true);
-            }}
-            onGoogleSignIn={() => handleGoogleSignInAction(false)}
-            onSyncNowToDrive={handleSyncActiveProjectWithConfirm}
             onExportBackupJson={handleExportBackupJson}
             onImportBackupJson={handleImportBackupJson}
-            onNotify={notify}
           />
         )}
 
@@ -1163,18 +982,8 @@ export default function App() {
             catalog={fullCatalog}
             customFolders={customFolders}
             referenceVideoCount={REFERENCE_VIDEOS.length}
-            driveUser={driveUser}
-            driveToken={driveToken}
-            driveConfig={driveConfig}
-            antigravityConfig={antigravityConfig}
-            onOpenIntegrations={(tab) => {
-              setIntegrationsTab(tab);
-              setIntegrationsOpen(true);
-            }}
-            onSyncNowToDrive={handleSyncActiveProjectWithConfirm}
             onExportBackupJson={handleExportBackupJson}
             onImportBackupJson={handleImportBackupJson}
-            onNotify={notify}
           />
         )}
 
@@ -1237,32 +1046,6 @@ export default function App() {
                   <Plus className="w-3.5 h-3.5 text-indigo-400" />
                   <span className="hidden sm:inline">Add New Video</span>
                   <span className="sm:hidden">New</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIntegrationsTab('drive');
-                    setIntegrationsOpen(true);
-                  }}
-                  data-testid="open-integrations-btn"
-                  className="inline-flex items-center gap-1.5 rounded-md border border-[#283146] bg-[#161B26] hover:bg-[#1E2536] px-2 sm:px-2.5 py-1.5 text-xs font-medium text-slate-200 transition whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <Cloud
-                    className={`w-3.5 h-3.5 ${
-                      driveToken ? 'text-emerald-400' : 'text-sky-400'
-                    }`}
-                  />
-                  <span className="hidden sm:inline">
-                    {driveToken ? 'Drive Connected' : 'Drive & Antigravity'}
-                  </span>
-                  <Cpu
-                    className={`w-3 h-3 hidden lg:inline ${
-                      antigravityConfig.status === 'connected'
-                        ? 'text-emerald-400'
-                        : 'text-slate-500'
-                    }`}
-                  />
                 </button>
 
                 <button
@@ -1380,14 +1163,18 @@ export default function App() {
                 activeTab={inspectorTab}
                 onChangeTab={setInspectorTab}
                 scenes={activeProject.scenes}
+                activeSceneIdx={activeSceneIdx}
                 sfxCues={activeProject.sfxCues}
                 catalog={fullCatalog}
                 currentTime={currentTime}
                 totalDuration={activeProject.duration}
                 rawScript={activeProject.rawScript}
                 recordedOutputs={activeProject.recordedOutputs}
-                driveConnected={Boolean(driveToken)}
                 onSeek={handleSeek}
+                onUpdateSceneOverride={handleUpdateSceneOverride}
+                onUploadSceneMedia={handleUploadSceneMedia}
+                onRemoveSceneMedia={handleRemoveSceneMedia}
+                onResetSceneOverrides={handleResetSceneOverrides}
                 onShiftCue={(cueId, newTime) => {
                   updateProject(activeProject.id, (p) => {
                     const nextCues = shiftCueTimestamp(
@@ -1468,20 +1255,6 @@ export default function App() {
                   a.click();
                   setTimeout(() => URL.revokeObjectURL(url), 5000);
                 }}
-                onUploadOutputToDrive={(out) => {
-                  if (!driveToken) {
-                    setIntegrationsTab('drive');
-                    setIntegrationsOpen(true);
-                    return;
-                  }
-                  setConfirmDialog({
-                    title: 'Upload Video to Google Drive?',
-                    detail: `Upload "${out.filename}" to Google Drive folder "${driveConfig.folderName}/${activeProject.folderName}"?`,
-                    onConfirm: async () => {
-                      await executeDriveVideoUpload(activeProject, out);
-                    },
-                  });
-                }}
                 onExportSingleHtml={handleExportSingleHtml}
               />
             </main>
@@ -1496,69 +1269,6 @@ export default function App() {
         nextOrderNumber={projects.length + 1}
         onClose={() => setAddVideoOpen(false)}
         onCreateVideo={handleCreateNewVideo}
-        onOpenGeminiSettings={() => {
-          setAddVideoOpen(false);
-          setActiveTab('profile');
-        }}
-      />
-
-      <IntegrationsModal
-        open={integrationsOpen}
-        initialTab={integrationsTab}
-        driveUser={driveUser}
-        driveToken={driveToken}
-        driveConfig={driveConfig}
-        driveFolders={driveFolders}
-        antigravityConfig={antigravityConfig}
-        onClose={() => setIntegrationsOpen(false)}
-        onGoogleSignIn={handleGoogleSignInAction}
-        onGoogleSignOut={async () => {
-          await signOutGoogleDrive();
-          setDriveUser(null);
-          setDriveToken(null);
-          setDriveFolders([]);
-          setDriveConfig((c) => ({ ...c, lastSyncStatus: 'idle', lastSyncError: null }));
-          notify('Signed out of Google Drive.');
-        }}
-        onUpdateDriveConfig={(patch) => setDriveConfig((c) => ({ ...c, ...patch }))}
-        onEnsureDriveFolder={async (folderName) => {
-          if (!driveToken) return;
-          setDriveConfig((c) => ({ ...c, lastSyncStatus: 'syncing', lastSyncError: null }));
-          try {
-            const folder = await ensureDriveFolder(driveToken, folderName);
-            const folders = await listDriveAppFolders(driveToken).catch(() => [folder]);
-            setDriveFolders(folders);
-            setDriveConfig((c) => ({
-              ...c,
-              folderId: folder.id,
-              folderName: folder.name,
-              lastSyncStatus: 'synced',
-              lastSyncError: null,
-            }));
-            notify(`Drive folder ready: ${folder.name}`);
-          } catch (err) {
-            const msg = err instanceof Error ? err.message : 'Unable to create Drive folder.';
-            if (err instanceof DriveApiError && (err.kind === 'unauthorized' || err.kind === 'insufficient_scope')) {
-              clearCachedDriveToken();
-              setDriveToken(null);
-            }
-            setDriveConfig((c) => ({ ...c, lastSyncStatus: 'error', lastSyncError: msg }));
-            notify(msg);
-          }
-        }}
-        onSyncNowToDrive={handleSyncActiveProjectWithConfirm}
-        onExportBackupJson={handleExportBackupJson}
-        onImportBackupJson={handleImportBackupJson}
-        onUpdateAntigravityConfig={(patch) => setAntigravityConfig((c) => ({ ...c, ...patch }))}
-        onTestAntigravity={async () => {
-          const res = await testAntigravityEndpoint(antigravityConfig);
-          setAntigravityConfig((c) => ({
-            ...c,
-            status: res.ok ? 'connected' : 'error',
-            lastCheckedAt: new Date().toISOString(),
-            lastMessage: res.message,
-          }));
-        }}
       />
 
       <ReferenceViewerModal
@@ -1574,36 +1284,6 @@ export default function App() {
         }}
         onUploadCustomSfx={handleUploadCustomSfx}
       />
-
-      {/* Explicit Confirmation Modal for Google Drive Mutations */}
-      {confirmDialog && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 p-4">
-          <div className="w-full max-w-md rounded-xl border border-[#2D364D] bg-[#141925] p-5 space-y-4 shadow-2xl">
-            <h3 className="font-display text-sm font-bold text-white">{confirmDialog.title}</h3>
-            <p className="text-xs text-slate-300 leading-relaxed">{confirmDialog.detail}</p>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setConfirmDialog(null)}
-                className="rounded-md border border-[#2E3850] bg-[#1A2132] px-3 py-1.5 text-xs text-slate-300 hover:text-white cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={async () => {
-                  const fn = confirmDialog.onConfirm;
-                  setConfirmDialog(null);
-                  await fn();
-                }}
-                className="rounded-md bg-indigo-600 hover:bg-indigo-500 px-3.5 py-1.5 text-xs font-semibold text-white cursor-pointer"
-              >
-                Confirm &amp; Upload
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Non-intrusive Studio Toast */}
       {toast && (
